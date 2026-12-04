@@ -57,6 +57,7 @@ const groups: (NavItem | NavGroup)[] = [
     icon: '☺',
     base: '/payroll',
     items: [
+      { to: '/payroll/setup', label: 'Payroll setup' },
       { to: '/payroll/run', label: 'Run Payroll' },
       { to: '/payroll/employees', label: 'Employees' },
       { to: '/payroll/history', label: 'Payroll history' },

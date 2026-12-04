@@ -1,7 +1,8 @@
-import type { BizData, LineItem, Payment } from '../lib/types';
+import type { BizData, DocColumns, LineItem, Payment } from '../lib/types';
 import { calcTotals, fmtDate, formatAddress, lineAmount, money, sumPayments } from '../lib/utils';
 import { invoicePayLink } from '../lib/payments';
 import { TotalsBlock } from './LineItems';
+import { colLabel } from './DocExtras';
 
 export function DocPreview({
   d,
@@ -20,6 +21,10 @@ export function DocPreview({
   footer,
   payments,
   paid,
+  columns,
+  deposit,
+  onlinePayments,
+  refLabel,
 }: {
   d: BizData;
   kind: 'invoice' | 'estimate';
@@ -37,6 +42,13 @@ export function DocPreview({
   footer?: string;
   payments?: Payment[];
   paid?: boolean;
+  columns?: DocColumns;
+  /** Deposit requested on an estimate. */
+  deposit?: { kind: 'percent' | 'amount'; value: number };
+  /** Per-invoice override for the online "Pay now" link. */
+  onlinePayments?: boolean;
+  /** Label for the reference number row (P.O./S.O. on invoices, Customer ref on estimates). */
+  refLabel?: string;
 }) {
   const s = d.settings;
   const c = d.customers.find((x) => x.id === customerId);
@@ -46,7 +58,7 @@ export function DocPreview({
       {s.template !== 'classic' && <div className="doc-band" style={{ background: accent }} />}
       <div className="doc-top">
         <div>
-          {s.logoDataUrl ? <img className="doc-logo" src={s.logoDataUrl} alt={`${s.name} logo`} /> : <div style={{ fontSize: 22, fontWeight: 800, color: accent }}>{s.name}</div>}
+          {s.logoDataUrl && s.displayLogo !== false ? <img className="doc-logo" src={s.logoDataUrl} alt={`${s.name} logo`} /> : <div style={{ fontSize: 22, fontWeight: 800, color: accent }}>{s.name}</div>}
         </div>
         <div style={{ textAlign: 'right' }}>
           <div className="doc-title">{(title || (kind === 'invoice' ? s.invoiceTitle : s.estimateTitle)).toUpperCase()}</div>
@@ -80,7 +92,7 @@ export function DocPreview({
               </tr>
               {poNumber && (
                 <tr>
-                  <td>P.O./S.O. Number:</td>
+                  <td>{refLabel || 'P.O./S.O. Number'}:</td>
                   <td>{poNumber}</td>
                 </tr>
               )}
@@ -104,10 +116,10 @@ export function DocPreview({
       <table className="items">
         <thead>
           <tr style={{ background: accent }}>
-            <th>Items</th>
-            <th style={{ textAlign: 'right' }}>Quantity</th>
-            <th style={{ textAlign: 'right' }}>Price</th>
-            <th style={{ textAlign: 'right' }}>Amount</th>
+            <th>{colLabel(columns, 'items')}</th>
+            {!columns?.hideQuantity && <th style={{ textAlign: 'right' }}>{colLabel(columns, 'quantity')}</th>}
+            {!columns?.hidePrice && <th style={{ textAlign: 'right' }}>{colLabel(columns, 'price')}</th>}
+            {!columns?.hideAmount && <th style={{ textAlign: 'right' }}>{colLabel(columns, 'amount')}</th>}
           </tr>
         </thead>
         <tbody>
@@ -119,9 +131,9 @@ export function DocPreview({
                   <div className="strong">{p?.name || li.description || 'Item'}</div>
                   {p && s.showItemDescription && li.description && <div className="muted small">{li.description}</div>}
                 </td>
-                <td style={{ textAlign: 'right' }}>{li.qty}</td>
-                <td style={{ textAlign: 'right' }}>{money(li.price)}</td>
-                <td style={{ textAlign: 'right' }}>{money(lineAmount(li))}</td>
+                {!columns?.hideQuantity && <td style={{ textAlign: 'right' }}>{li.qty}</td>}
+                {!columns?.hidePrice && <td style={{ textAlign: 'right' }}>{money(li.price)}</td>}
+                {!columns?.hideAmount && <td style={{ textAlign: 'right' }}>{money(lineAmount(li))}</td>}
               </tr>
             );
           })}
@@ -130,9 +142,15 @@ export function DocPreview({
       <div className="mt" style={{ display: 'flex' }}>
         <TotalsBlock d={d} items={items} discount={discount} payments={kind === 'invoice' ? payments || [] : undefined} />
       </div>
+      {kind === 'estimate' && deposit && deposit.value > 0 && (
+        <div className="mt" style={{ textAlign: 'right' }}>
+          <span className="strong">Deposit requested: {money(depositAmount(calcTotals(items, d.taxes, discount).total, deposit))}</span>
+          {deposit.kind === 'percent' && <span className="muted"> ({deposit.value}%)</span>}
+        </div>
+      )}
       {kind === 'invoice' && !paid && (() => {
         const due = calcTotals(items, d.taxes, discount).total - sumPayments(payments || []);
-        const link = invoicePayLink(s, due, number);
+        const link = onlinePayments === false ? undefined : invoicePayLink(s, due, number);
         if (!link && !s.paymentInstructions) return null;
         return (
           <div className="mt" style={{ border: '1px solid #e5e5e5', borderRadius: 8, padding: 14 }}>
@@ -160,4 +178,8 @@ export function DocPreview({
       {footer && <div className="doc-foot">{footer}</div>}
     </div>
   );
+}
+
+export function depositAmount(total: number, dep: { kind: 'percent' | 'amount'; value: number }) {
+  return Math.round((dep.kind === 'percent' ? (total * dep.value) / 100 : Math.min(dep.value, total)) * 100) / 100;
 }

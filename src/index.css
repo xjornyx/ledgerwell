@@ -1063,3 +1063,162 @@ label.drop-opt:hover {
 .drop-opt .big {
   font-size: 26px;
 }
+
+/* ---------- Document extras ---------- */
+.attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: #fff;
+  max-width: 260px;
+}
+.attach img,
+.attach-ico {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  flex: none;
+}
+.attach-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+.small-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 190px;
+  text-align: center;
+  cursor: pointer;
+  padding: 16px 10px;
+}
+.collapsible-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 18px;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  color: var(--ink);
+}
+.split {
+  position: relative;
+  display: inline-flex;
+}
+.split > .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.split-caret {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.35);
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.split .menu-list {
+  right: 0;
+  z-index: 30;
+}
+.doc-tabs {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.doc-tabs button {
+  border: 0;
+  background: #fff;
+  padding: 6px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+.doc-tabs button.on {
+  background: var(--brand);
+  color: #fff;
+}
+.settings-layout {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+.settings-nav {
+  position: sticky;
+  top: 12px;
+  padding: 10px;
+}
+.settings-nav h4 {
+  margin: 12px 8px 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.settings-nav button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  font: inherit;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--ink);
+}
+.settings-nav button.on {
+  background: var(--brand-50);
+  color: var(--brand);
+  font-weight: 600;
+}
+@media (max-width: 860px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+  .settings-nav {
+    position: static;
+  }
+}
+.checklist-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.checklist-item:first-of-type {
+  border-top: 0;
+}
+.dayboxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dayboxes label {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+.mb-s {
+  margin-bottom: 6px;
+}

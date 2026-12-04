@@ -124,6 +124,11 @@ export function defaultSettings(name = 'My Business'): BusinessSettings {
     paymentInstructions: '',
     acceptedMethods: ['Bank transfer', 'Check'],
     hiddenWidgets: [],
+    displayLogo: true,
+    reminderAfter: [0, 3, 7, 14],
+    reminderBefore: [],
+    estimateNotes: '',
+    estimateFooter: '',
   };
 }
 

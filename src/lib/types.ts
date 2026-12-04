@@ -91,6 +91,35 @@ export interface LineItem {
   taxIds: string[];
 }
 
+export interface Attachment {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  dataUrl: string;
+  addedAt: string;
+}
+/** Custom column headings for an invoice or estimate ("Edit columns"). */
+export interface DocColumns {
+  items?: string;
+  quantity?: string;
+  price?: string;
+  amount?: string;
+  hideQuantity?: boolean;
+  hidePrice?: boolean;
+  hideAmount?: boolean;
+}
+export type TemplateKey = 'invoice' | 'reminder' | 'recurring' | 'receipt' | 'statement' | 'estimate';
+export interface PayrollSetup {
+  signatory?: { name: string; title?: string; email?: string; phone?: string };
+  frequency?: 'weekly' | 'biweekly' | 'semimonthly' | 'monthly';
+  nextPayDate?: string;
+  fundingAccountId?: string;
+  ein?: string;
+  stateTaxId?: string;
+  defaultWithholdingRate?: number;
+  defaultEmployerTaxRate?: number;
+}
 export interface Payment {
   id: string;
   date: string;
@@ -123,6 +152,10 @@ export interface Invoice {
   estimateId?: string;
   tagIds?: string[];
   lastReminderAt?: string;
+  columns?: DocColumns;
+  attachments?: Attachment[];
+  /** Show the online "Pay now" link on this invoice. Undefined follows the business setting. */
+  onlinePayments?: boolean;
   createdAt: string;
 }
 
@@ -143,6 +176,12 @@ export interface Estimate {
   footer?: string;
   status: EstimateStatus;
   invoiceId?: string;
+  columns?: DocColumns;
+  attachments?: Attachment[];
+  deposit?: { kind: 'percent' | 'amount'; value: number };
+  depositInvoiceId?: string;
+  /** Copy these notes to the invoice when the estimate is converted. */
+  keepNotes?: boolean;
   createdAt: string;
 }
 
@@ -309,6 +348,17 @@ export interface BusinessSettings {
   paymentsEnabled?: boolean;
   acceptedMethods?: string[];
   hiddenWidgets?: string[];
+  displayLogo?: boolean;
+  invoiceSubheading?: string;
+  estimateSubheading?: string;
+  estimateNotes?: string;
+  estimateFooter?: string;
+  /** Days after the due date to remind customers (0 = on the due date). */
+  reminderAfter?: number[];
+  /** Days before the due date to remind customers. */
+  reminderBefore?: number[];
+  templates?: Partial<Record<TemplateKey, { subject: string; body: string }>>;
+  payroll?: PayrollSetup;
 }
 
 export interface Tag {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
-import type { Employee, PayrollLine, PayrollRun } from '../lib/types';
+import type { Employee, PayrollLine, PayrollRun, PayrollSetup } from '../lib/types';
 import { addDays, fmtDate, formatAddress, money, round2, today, uid } from '../lib/utils';
 import { AddressFields, Badge, Empty, Field, Menu, Modal, PageHeader, PaymentAccountSelect, confirmAction, toast } from '../components/ui';
 
@@ -23,11 +23,13 @@ export function RunPayroll() {
   const nav = useNavigate();
   const upsert = useStore((s) => s.upsert);
   const active = d.employees.filter((e) => e.active);
-  const freq = active[0]?.payFrequency || 'monthly';
-  const [periodEnd, setPeriodEnd] = useState(today());
-  const [periodStart, setPeriodStart] = useState(addDays(today(), -PERIOD_DAYS[freq] + 1));
-  const [payDate, setPayDate] = useState(today());
-  const [accountId, setAccountId] = useState(d.accounts.find((a) => a.isPayment && a.type === 'asset')?.id || '');
+  const setup = d.settings.payroll || {};
+  const freq = setup.frequency || active[0]?.payFrequency || 'monthly';
+  const firstPay = setup.nextPayDate && setup.nextPayDate >= today() ? setup.nextPayDate : today();
+  const [periodEnd, setPeriodEnd] = useState(firstPay);
+  const [periodStart, setPeriodStart] = useState(addDays(firstPay, -PERIOD_DAYS[freq] + 1));
+  const [payDate, setPayDate] = useState(firstPay);
+  const [accountId, setAccountId] = useState(setup.fundingAccountId || d.accounts.find((a) => a.isPayment && a.type === 'asset')?.id || '');
   const [hours, setHours] = useState<Record<string, number>>(() => Object.fromEntries(active.map((e) => [e.id, e.payType === 'hourly' ? 80 : 0])));
   const [include, setInclude] = useState<Record<string, boolean>>(() => Object.fromEntries(active.map((e) => [e.id, true])));
   const lines = active.filter((e) => include[e.id]).map((e) => calcLine(e, hours[e.id] || 0));
@@ -214,8 +216,21 @@ export function Employees() {
 
 function EmployeeForm({ initial, onClose }: { initial?: Employee; onClose: () => void }) {
   const upsert = useStore((s) => s.upsert);
+  const ps = useBiz().settings.payroll || {};
   const [e, setE] = useState<Employee>(
-    initial ?? { id: uid(), firstName: '', lastName: '', payType: 'hourly', rate: 20, payFrequency: 'biweekly', withholdingRate: 15, employerTaxRate: 7.65, deductions: 0, active: true, hireDate: today() },
+    initial ?? {
+      id: uid(),
+      firstName: '',
+      lastName: '',
+      payType: 'hourly',
+      rate: 20,
+      payFrequency: ps.frequency || 'biweekly',
+      withholdingRate: ps.defaultWithholdingRate ?? 15,
+      employerTaxRate: ps.defaultEmployerTaxRate ?? 7.65,
+      deductions: 0,
+      active: true,
+      hireDate: today(),
+    },
   );
   const set = (p: Partial<Employee>) => setE((x) => ({ ...x, ...p }));
   return (
@@ -444,5 +459,185 @@ export function PayrollRunView() {
         })}
       </div>
     </div>
+  );
+}
+
+type SetupStep = 'signatory' | 'schedule' | 'funding' | 'tax';
+
+export function PayrollSetupPage() {
+  const d = useBiz();
+  const nav = useNavigate();
+  const updateSettings = useStore((s) => s.updateSettings);
+  const ps: PayrollSetup = d.settings.payroll || {};
+  const [open, setOpen] = useState<SetupStep | null>(null);
+  const contractors = d.vendors.filter((v) => v.contractor && !v.archived).length;
+  const employees = d.employees.filter((e) => e.active).length;
+  const a = d.settings.address;
+  const fund = d.accounts.find((x) => x.id === ps.fundingAccountId);
+  const steps: { key: string; title: string; desc: string; done: boolean; action: () => void; label: string; doneText?: string }[] = [
+    { key: 'signatory', title: 'Company signatory', desc: 'The person who can sign legally binding documents on behalf of your business.', done: !!ps.signatory?.name, action: () => setOpen('signatory'), label: 'Add signatory', doneText: ps.signatory && `${ps.signatory.name}${ps.signatory.title ? `, ${ps.signatory.title}` : ''}` },
+    { key: 'employees', title: 'Employees', desc: 'Add part-time, full-time, salaried or hourly employees.', done: employees > 0, action: () => nav('/payroll/employees'), label: 'Add employees', doneText: `${employees} active employee${employees === 1 ? '' : 's'}` },
+    { key: 'contractors', title: 'Contractors', desc: 'Independent contractors are vendors marked “1099 contractor”. Pay them with bills or expenses.', done: contractors > 0, action: () => nav('/purchases/vendors'), label: 'Add contractor', doneText: `${contractors} contractor${contractors === 1 ? '' : 's'}` },
+    { key: 'business', title: 'Business', desc: 'Your legal business name and address.', done: !!(d.settings.name && a?.line1 && a?.city), action: () => nav('/settings?tab=business'), label: 'Add details', doneText: [d.settings.name, a?.city].filter(Boolean).join(' · ') },
+    { key: 'schedule', title: 'Pay schedule', desc: 'How often you run payroll and when your next payday is.', done: !!(ps.frequency && ps.nextPayDate), action: () => setOpen('schedule'), label: 'Set schedule', doneText: ps.frequency && `${ps.frequency[0].toUpperCase()}${ps.frequency.slice(1)} · next payday ${ps.nextPayDate ? fmtDate(ps.nextPayDate) : '—'}` },
+    { key: 'funding', title: 'Funding account', desc: 'The bank account you pay wages and payroll taxes from.', done: !!fund, action: () => setOpen('funding'), label: 'Add account', doneText: fund?.name },
+    { key: 'tax', title: 'Tax profile', desc: 'Your employer tax IDs and default withholding and employer tax rates.', done: !!(ps.ein && ps.defaultWithholdingRate !== undefined), action: () => setOpen('tax'), label: 'Add details', doneText: ps.ein && `EIN ${ps.ein} · withholding ${ps.defaultWithholdingRate ?? '—'}% · employer ${ps.defaultEmployerTaxRate ?? '—'}%` },
+  ];
+  const done = steps.filter((x) => x.done).length;
+  const pct = Math.round((done / steps.length) * 100);
+  const save = (patch: Partial<PayrollSetup>) => {
+    updateSettings({ payroll: { ...ps, ...patch } });
+    toast('Payroll setup saved');
+    setOpen(null);
+  };
+  return (
+    <div>
+      <PageHeader
+        title="Payroll setup"
+        sub={`${pct}% complete — finish these steps to run payroll with the right defaults.`}
+        actions={
+          <button className="btn primary" disabled={!employees} onClick={() => nav('/payroll/run')}>
+            Run payroll
+          </button>
+        }
+      />
+      <div className="progress mb" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Payroll setup progress">
+        <div style={{ width: `${pct}%`, background: 'var(--brand)' }} />
+      </div>
+      <div className="card card-pad">
+        {steps.map((st) => (
+          <div key={st.key} className="checklist-item">
+            <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
+              <span className="brand-mark" style={{ background: st.done ? 'var(--ok)' : 'var(--ink-3)', width: 28, height: 28, fontSize: 13, flex: 'none' }} aria-hidden>
+                {st.done ? '✓' : ''}
+              </span>
+              <div>
+                <div className="strong">{st.title}</div>
+                <div className="muted small">{st.done && st.doneText ? st.doneText : st.desc}</div>
+              </div>
+            </div>
+            <button className={`btn sm ${st.done ? '' : 'primary'}`} onClick={st.action}>
+              {st.done ? 'Edit' : st.label}
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="card card-pad mt">
+        <h3>Not included</h3>
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          Ledgerwell calculates pay, withholdings and employer taxes and records them in your books. It does not move money or file taxes: direct deposit, automatic tax filings and workers' compensation insurance need a licensed payroll provider. Pay employees from your bank and file payroll taxes yourself or with your accountant — the payroll history and reports have the numbers you need.
+        </p>
+      </div>
+      {open === 'signatory' && <SignatoryForm initial={ps.signatory} onClose={() => setOpen(null)} onSave={(signatory) => save({ signatory })} />}
+      {open === 'schedule' && (
+        <SimpleForm<{ frequency: string; nextPayDate: string }>
+          title="Pay schedule"
+          onClose={() => setOpen(null)}
+          initial={{ frequency: ps.frequency || 'biweekly', nextPayDate: ps.nextPayDate || today() }}
+          onSave={(v) => save({ frequency: v.frequency as PayrollSetup['frequency'], nextPayDate: v.nextPayDate })}
+          render={(v, set) => (
+            <>
+              <Field label="How often do you pay employees?">
+                <select value={v.frequency} onChange={(e) => set({ frequency: e.target.value })}>
+                  <option value="weekly">Every week</option>
+                  <option value="biweekly">Every other week</option>
+                  <option value="semimonthly">Twice a month</option>
+                  <option value="monthly">Every month</option>
+                </select>
+              </Field>
+              <Field label="Next payday">
+                <input type="date" value={v.nextPayDate} onChange={(e) => set({ nextPayDate: e.target.value })} />
+              </Field>
+            </>
+          )}
+        />
+      )}
+      {open === 'funding' && (
+        <SimpleForm
+          title="Funding account"
+          onClose={() => setOpen(null)}
+          initial={{ fundingAccountId: ps.fundingAccountId || '' }}
+          onSave={(v) => (v.fundingAccountId ? save({ fundingAccountId: v.fundingAccountId }) : toast('Choose an account'))}
+          render={(v, set) => (
+            <Field label="Pay wages from" className="full">
+              <PaymentAccountSelect d={d} value={v.fundingAccountId} onChange={(fundingAccountId) => set({ fundingAccountId })} />
+            </Field>
+          )}
+        />
+      )}
+      {open === 'tax' && (
+        <SimpleForm
+          title="Tax profile"
+          onClose={() => setOpen(null)}
+          initial={{ ein: ps.ein || '', stateTaxId: ps.stateTaxId || '', w: String(ps.defaultWithholdingRate ?? 15), er: String(ps.defaultEmployerTaxRate ?? 7.65) }}
+          onSave={(v) => (v.ein.trim() ? save({ ein: v.ein.trim(), stateTaxId: v.stateTaxId.trim() || undefined, defaultWithholdingRate: Number(v.w) || 0, defaultEmployerTaxRate: Number(v.er) || 0 }) : toast('Enter your employer ID number'))}
+          render={(v, set) => (
+            <>
+              <Field label="Employer ID number (EIN)">
+                <input value={v.ein} onChange={(e) => set({ ein: e.target.value })} placeholder="12-3456789" />
+              </Field>
+              <Field label="State tax account ID">
+                <input value={v.stateTaxId} onChange={(e) => set({ stateTaxId: e.target.value })} />
+              </Field>
+              <Field label="Default employee withholding (%)" hint="Used for new employees; you can change it per employee">
+                <input type="number" min="0" max="100" step="0.01" value={v.w} onChange={(e) => set({ w: e.target.value })} />
+              </Field>
+              <Field label="Default employer taxes (%)" hint="e.g. 7.65% for US Social Security + Medicare">
+                <input type="number" min="0" max="100" step="0.01" value={v.er} onChange={(e) => set({ er: e.target.value })} />
+              </Field>
+            </>
+          )}
+        />
+      )}
+    </div>
+  );
+}
+
+function SimpleForm<T extends Record<string, string>>({ title, initial, onSave, onClose, render }: { title: string; initial: T; onSave: (v: T) => void; onClose: () => void; render: (v: T, set: (p: Partial<T>) => void) => React.ReactNode }) {
+  const [v, setV] = useState<T>(initial);
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" onClick={() => onSave(v)}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <div className="form-grid">{render(v, (p) => setV((x) => ({ ...x, ...p })))}</div>
+    </Modal>
+  );
+}
+
+function SignatoryForm({ initial, onSave, onClose }: { initial?: PayrollSetup['signatory']; onSave: (s: NonNullable<PayrollSetup['signatory']>) => void; onClose: () => void }) {
+  return (
+    <SimpleForm
+      title="Company signatory"
+      onClose={onClose}
+      initial={{ name: initial?.name || '', title: initial?.title || '', email: initial?.email || '', phone: initial?.phone || '' }}
+      onSave={(v) => (v.name.trim() ? onSave({ name: v.name.trim(), title: v.title || undefined, email: v.email || undefined, phone: v.phone || undefined }) : toast('Name is required'))}
+      render={(v, set) => (
+        <>
+          <Field label="Full name *">
+            <input value={v.name} onChange={(e) => set({ name: e.target.value })} />
+          </Field>
+          <Field label="Title">
+            <input value={v.title} onChange={(e) => set({ title: e.target.value })} placeholder="Owner" />
+          </Field>
+          <Field label="Email">
+            <input type="email" value={v.email} onChange={(e) => set({ email: e.target.value })} />
+          </Field>
+          <Field label="Phone">
+            <input value={v.phone} onChange={(e) => set({ phone: e.target.value })} />
+          </Field>
+        </>
+      )}
+    />
   );
 }

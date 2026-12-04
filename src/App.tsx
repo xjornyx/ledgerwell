@@ -13,7 +13,7 @@ import { Receipts } from './pages/Receipts';
 import { Transactions } from './pages/Transactions';
 import { ReconciliationDetail, ReconciliationList } from './pages/Reconciliation';
 import { ChartOfAccounts } from './pages/ChartOfAccounts';
-import { Employees, PayrollHistory, PayrollRunView, RunPayroll } from './pages/Payroll';
+import { Employees, PayrollHistory, PayrollRunView, PayrollSetupPage, RunPayroll } from './pages/Payroll';
 import { ReportView, ReportsIndex } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { Empty } from './components/ui';
@@ -60,6 +60,7 @@ export default function App() {
           <Route path="accounting/tags" element={<Tags />} />
           <Route path="banking" element={<Banking />} />
           <Route path="accounting/chart-of-accounts" element={<ChartOfAccounts />} />
+          <Route path="payroll/setup" element={<PayrollSetupPage />} />
           <Route path="payroll/run" element={<RunPayroll />} />
           <Route path="payroll/employees" element={<Employees />} />
           <Route path="payroll/history" element={<PayrollHistory />} />

@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
 import type { Estimate, EstimateStatus } from '../lib/types';
-import { addDays, calcTotals, fmtDate, money, today, uid } from '../lib/utils';
+import { addDays, calcTotals, daysBetween, fmtDate, formatAddress, money, today, uid } from '../lib/utils';
 import { Badge, Empty, Field, Menu, PageHeader, SearchInput, Tabs, confirmAction, statusTone, toast } from '../components/ui';
 import { LineItemsEditor, newLine } from '../components/LineItems';
-import { DocPreview } from '../components/DocPreview';
+import { DocPreview, depositAmount } from '../components/DocPreview';
+import { AttachmentList, AttachmentsField, Collapsible, EditColumnsModal, SplitButton } from '../components/DocExtras';
+import { openEmail, renderTemplate } from '../lib/templates';
 import { ContactForm } from './Contacts';
 
 const LABEL: Record<EstimateStatus, string> = {
@@ -104,26 +106,34 @@ export function EstimateEditor() {
   const mutate = useStore((s) => s.mutate);
   const existing = d.estimates.find((x) => x.id === id);
   const [showCustomer, setShowCustomer] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [editCols, setEditCols] = useState(false);
+  const s = d.settings;
   const [est, setEst] = useState<Estimate>(() => {
     if (existing) return structuredClone(existing);
     const t = today();
     return {
       id: uid(),
-      number: d.settings.estimatePrefix + d.settings.nextEstimateNumber,
+      number: s.estimatePrefix + s.nextEstimateNumber,
       customerId: sp.get('customer') || '',
       date: t,
-      expiryDate: addDays(t, d.settings.defaultEstimateDays),
+      expiryDate: addDays(t, s.defaultEstimateDays),
       items: [newLine(d, 'sell')],
-      title: d.settings.estimateTitle,
-      notes: '',
+      title: s.estimateTitle,
+      summary: s.estimateSubheading || undefined,
+      notes: s.estimateNotes || '',
+      footer: s.estimateFooter || undefined,
       status: 'draft',
       createdAt: t,
     };
   });
   const set = (p: Partial<Estimate>) => setEst((x) => ({ ...x, ...p }));
-  const save = (status?: EstimateStatus) => {
+  const total = calcTotals(est.items, d.taxes, est.discount).total;
+  const validDays = Math.max(0, daysBetween(est.date, est.expiryDate));
+  const save = (status?: EstimateStatus, then?: 'send') => {
     if (!est.customerId) return toast('Choose a customer');
     if (!est.items.length) return toast('Add at least one item');
+    if (est.deposit && (est.deposit.value <= 0 || (est.deposit.kind === 'percent' && est.deposit.value > 100))) return toast('Enter a deposit between 0 and 100%, or a positive amount');
     const final = { ...est, status: status ?? est.status };
     mutate((dd) => {
       const i = dd.estimates.findIndex((x) => x.id === final.id);
@@ -135,74 +145,141 @@ export function EstimateEditor() {
       }
     });
     toast('Estimate saved');
-    nav(`/sales/estimates/${final.id}`);
+    nav(`/sales/estimates/${final.id}${then === 'send' ? '?send=1' : ''}`);
   };
+  const actions = (
+    <>
+      <button className="btn" onClick={() => nav(-1)}>
+        Cancel
+      </button>
+      <button className="btn" onClick={() => setPreview((p) => !p)}>
+        {preview ? 'Edit' : 'Preview'}
+      </button>
+      <SplitButton
+        label="Save and continue"
+        onClick={() => save(est.status === 'draft' ? 'saved' : undefined)}
+        items={[...(est.status === 'draft' ? [{ label: 'Save as draft', onClick: () => save('draft') }] : []), { label: 'Save and send', onClick: () => save(est.status === 'draft' ? 'saved' : undefined, 'send') }]}
+      />
+    </>
+  );
   return (
     <div>
-      <PageHeader
-        title={existing ? `Edit estimate ${est.number}` : 'New estimate'}
-        actions={
-          <>
-            <button className="btn" onClick={() => nav(-1)}>
-              Cancel
-            </button>
-            {est.status === 'draft' && (
-              <button className="btn" onClick={() => save('draft')}>
-                Save as draft
+      <PageHeader title={existing ? `Edit estimate ${est.number}` : 'New estimate'} actions={actions} />
+      {preview ? (
+        <DocPreview
+          d={d}
+          kind="estimate"
+          number={est.number}
+          customerId={est.customerId}
+          date={est.date}
+          dueLabel="Valid Until"
+          dueDate={est.expiryDate}
+          poNumber={est.poNumber}
+          refLabel="Customer ref"
+          title={est.title}
+          summary={est.summary}
+          items={est.items}
+          discount={est.discount}
+          notes={est.notes}
+          footer={est.footer}
+          columns={est.columns}
+          deposit={est.deposit}
+        />
+      ) : (
+        <div className="stack">
+          <Collapsible title="Business address and contact details, title, summary, and logo">
+            <div className="form-grid">
+              <Field label="Estimate title">
+                <input value={est.title || ''} onChange={(e) => set({ title: e.target.value })} />
+              </Field>
+              <Field label="Summary (e.g. project name, description of estimate)">
+                <input value={est.summary || ''} onChange={(e) => set({ summary: e.target.value })} />
+              </Field>
+            </div>
+            <div className="small mt-s">
+              <span className="strong">{s.name}</span> · {formatAddress(s.address).join(', ') || 'No address yet'} · <Link to="/settings?tab=business">Edit business details</Link> · <Link to="/settings?tab=invoices">Logo and colors</Link>
+            </div>
+          </Collapsible>
+          <div className="card card-pad stack">
+            <div className="form-grid">
+              <Field label="Customer *">
+                <select value={est.customerId} onChange={(e) => (e.target.value === '__new' ? setShowCustomer(true) : set({ customerId: e.target.value }))}>
+                  <option value="">Add customer</option>
+                  {d.customers
+                    .filter((c) => !c.archived || c.id === est.customerId)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  <option value="__new">+ Add a new customer</option>
+                </select>
+              </Field>
+              <Field label="Estimate number">
+                <input value={est.number} onChange={(e) => set({ number: e.target.value })} />
+              </Field>
+              <Field label="Customer ref" hint="Your customer's P.O. or reference number">
+                <input value={est.poNumber || ''} onChange={(e) => set({ poNumber: e.target.value })} />
+              </Field>
+              <Field label="Date">
+                <input type="date" value={est.date} onChange={(e) => set({ date: e.target.value, expiryDate: addDays(e.target.value, validDays) })} />
+              </Field>
+              <Field label="Valid until" hint={`Within ${validDays} days`}>
+                <input type="date" value={est.expiryDate} onChange={(e) => set({ expiryDate: e.target.value })} />
+              </Field>
+            </div>
+            <div className="hr" />
+            <div>
+              <button className="btn sm" onClick={() => setEditCols(true)}>
+                ✎ Edit columns
               </button>
+            </div>
+            <LineItemsEditor d={d} items={est.items} onChange={(items) => set({ items })} mode="sell" discount={est.discount} onDiscount={(discount) => set({ discount })} />
+            <div className="hr" />
+            {est.deposit ? (
+              <div className="row wrap" style={{ gap: 10, justifyContent: 'flex-end', alignItems: 'flex-end' }}>
+                <Field label="Deposit">
+                  <select value={est.deposit.kind} onChange={(e) => set({ deposit: { kind: e.target.value as 'percent' | 'amount', value: est.deposit!.value } })}>
+                    <option value="percent">Percent of total</option>
+                    <option value="amount">Fixed amount</option>
+                  </select>
+                </Field>
+                <Field label={est.deposit.kind === 'percent' ? '%' : 'Amount'}>
+                  <input type="number" min="0" step="any" style={{ width: 120 }} value={est.deposit.value} onChange={(e) => set({ deposit: { kind: est.deposit!.kind, value: Number(e.target.value) } })} />
+                </Field>
+                <div className="strong" style={{ paddingBottom: 10 }}>= {money(depositAmount(total, est.deposit))}</div>
+                <button className="btn ghost sm" style={{ marginBottom: 6 }} onClick={() => set({ deposit: undefined })}>
+                  Remove deposit
+                </button>
+              </div>
+            ) : (
+              <div className="r">
+                <button className="linkbtn" onClick={() => set({ deposit: { kind: 'percent', value: 50 } })}>
+                  ⊕ Request deposit
+                </button>
+              </div>
             )}
-            <button className="btn primary" onClick={() => save(est.status === 'draft' ? 'saved' : undefined)}>
-              Save and continue
-            </button>
-          </>
-        }
-      />
-      <div className="card card-pad stack">
-        <div className="form-grid">
-          <Field label="Title">
-            <input value={est.title || ''} onChange={(e) => set({ title: e.target.value })} />
-          </Field>
-          <Field label="Summary">
-            <input value={est.summary || ''} onChange={(e) => set({ summary: e.target.value })} />
-          </Field>
-          <Field label="Customer *">
-            <select value={est.customerId} onChange={(e) => (e.target.value === '__new' ? setShowCustomer(true) : set({ customerId: e.target.value }))}>
-              <option value="">Choose a customer</option>
-              {d.customers
-                .filter((c) => !c.archived || c.id === est.customerId)
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              <option value="__new">+ Add a new customer</option>
-            </select>
-          </Field>
-          <Field label="Estimate number">
-            <input value={est.number} onChange={(e) => set({ number: e.target.value })} />
-          </Field>
-          <Field label="Date">
-            <input type="date" value={est.date} onChange={(e) => set({ date: e.target.value })} />
-          </Field>
-          <Field label="Valid until">
-            <input type="date" value={est.expiryDate} onChange={(e) => set({ expiryDate: e.target.value })} />
-          </Field>
-          <Field label="P.O./S.O. number">
-            <input value={est.poNumber || ''} onChange={(e) => set({ poNumber: e.target.value })} />
-          </Field>
+            <div className="hr" />
+            <Field label="Notes / Terms" className="full">
+              <textarea value={est.notes || ''} onChange={(e) => set({ notes: e.target.value })} placeholder="Enter notes or terms of service that are visible to your customer" />
+            </Field>
+            <label className="check">
+              <input type="checkbox" checked={!!est.keepNotes} onChange={(e) => set({ keepNotes: e.target.checked })} /> Keep these notes when this estimate is converted to an invoice
+            </label>
+          </div>
+          <Collapsible title="Footer" defaultOpen={!!est.footer}>
+            <input aria-label="Footer" value={est.footer || ''} onChange={(e) => set({ footer: e.target.value })} />
+          </Collapsible>
+          <div className="card card-pad">
+            <h3 className="mb">Attachments</h3>
+            <AttachmentsField value={est.attachments} onChange={(attachments) => set({ attachments })} />
+          </div>
         </div>
-        <div className="hr" />
-        <LineItemsEditor d={d} items={est.items} onChange={(items) => set({ items })} mode="sell" discount={est.discount} onDiscount={(discount) => set({ discount })} />
-        <div className="hr" />
-        <div className="form-grid">
-          <Field label="Notes / Terms" className="full">
-            <textarea value={est.notes || ''} onChange={(e) => set({ notes: e.target.value })} />
-          </Field>
-          <Field label="Footer" className="full">
-            <input value={est.footer || ''} onChange={(e) => set({ footer: e.target.value })} />
-          </Field>
-        </div>
+      )}
+      <div className="row mt" style={{ justifyContent: 'flex-end', gap: 8 }}>
+        {actions}
       </div>
+      {editCols && <EditColumnsModal value={est.columns} onSave={(columns) => set({ columns })} onClose={() => setEditCols(false)} />}
       {showCustomer && <ContactForm kind="customers" onClose={() => setShowCustomer(false)} onSaved={(c) => set({ customerId: c.id })} />}
     </div>
   );
@@ -210,10 +287,20 @@ export function EstimateEditor() {
 
 export function EstimateView() {
   const { id } = useParams();
+  const [sp, setSp] = useSearchParams();
   const d = useBiz();
   const nav = useNavigate();
   const { upsert, remove, mutate } = useStore();
   const est = d.estimates.find((x) => x.id === id);
+  const sendRef = useRef<() => void>(undefined);
+  const wantSend = !!sp.get('send');
+  useEffect(() => {
+    if (wantSend && est) {
+      setSp({}, { replace: true });
+      sendRef.current?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantSend]);
   if (!est) return <Empty title="Estimate not found" action={<Link to="/sales/estimates">Back</Link>} />;
   const st = displayStatus(est);
   const cust = d.customers.find((c) => c.id === est.customerId);
@@ -234,8 +321,10 @@ export function EstimateView() {
         summary: est.summary,
         items: est.items.map((li) => ({ ...li, id: uid() })),
         discount: est.discount,
-        notes: est.notes || dd.settings.invoiceNotes,
-        footer: est.footer,
+        notes: est.keepNotes ? est.notes : dd.settings.invoiceNotes,
+        footer: dd.settings.invoiceFooter || est.footer,
+        columns: est.columns,
+        attachments: est.attachments,
         status: 'draft',
         payments: [],
         estimateId: est.id,
@@ -249,10 +338,38 @@ export function EstimateView() {
     nav(`/sales/invoices/${invId}/edit`);
   };
   const send = () => {
-    const subject = `${d.settings.estimateTitle} ${est.number} from ${d.settings.name}`;
-    const body = `Hi ${cust?.contactName || cust?.name || ''},\n\nPlease find estimate ${est.number} for ${money(total)}, valid until ${fmtDate(est.expiryDate)}.\n\nThank you,\n${d.settings.name}`;
-    window.location.href = `mailto:${cust?.email || ''}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const m = renderTemplate(d, 'estimate', { customer: cust?.contactName || cust?.name || '', number: est.number, total: money(total), amountDue: money(total), dueDate: fmtDate(est.expiryDate) });
+    openEmail(cust?.email, m.subject, m.body);
     upsert('estimates', { ...est, status: est.status === 'draft' || est.status === 'saved' ? 'sent' : est.status });
+  };
+  sendRef.current = send;
+  const deposit = est.deposit ? depositAmount(total, est.deposit) : 0;
+  const depositInvoice = () => {
+    if (!est.deposit) return;
+    const invId = uid();
+    mutate((dd) => {
+      const t = today();
+      dd.invoices.push({
+        id: invId,
+        number: dd.settings.invoicePrefix + dd.settings.nextInvoiceNumber++,
+        customerId: est.customerId,
+        date: t,
+        dueDate: t,
+        poNumber: est.poNumber,
+        title: dd.settings.invoiceTitle,
+        summary: `Deposit for estimate ${est.number}`,
+        items: [{ id: uid(), description: `Deposit for estimate ${est.number}${est.summary ? ` – ${est.summary}` : ''}`, qty: 1, price: deposit, accountId: est.items[0]?.accountId || 'acc_sales', taxIds: [] }],
+        notes: dd.settings.invoiceNotes,
+        footer: dd.settings.invoiceFooter,
+        status: 'draft',
+        payments: [],
+        estimateId: est.id,
+        createdAt: t,
+      });
+      dd.estimates.find((x) => x.id === est.id)!.depositInvoiceId = invId;
+    });
+    toast('Deposit invoice created as a draft');
+    nav(`/sales/invoices/${invId}/edit`);
   };
 
   return (
@@ -291,6 +408,8 @@ export function EstimateView() {
             <Menu
               label="More ▾"
               items={[
+                est.deposit && !est.depositInvoiceId && { label: `Create deposit invoice (${money(deposit)})`, onClick: depositInvoice },
+                !!est.depositInvoiceId && { label: 'View deposit invoice', onClick: () => nav(`/sales/invoices/${est.depositInvoiceId}`) },
                 est.status !== 'accepted' && est.status !== 'converted' && { label: 'Mark as accepted', onClick: () => upsert('estimates', { ...est, status: 'accepted' }) },
                 est.status !== 'declined' && est.status !== 'converted' && { label: 'Mark as declined', onClick: () => upsert('estimates', { ...est, status: 'declined' }) },
                 {
@@ -333,7 +452,16 @@ export function EstimateView() {
         discount={est.discount}
         notes={est.notes}
         footer={est.footer}
+        columns={est.columns}
+        deposit={est.deposit}
+        refLabel="Customer ref"
       />
+      {est.attachments?.length ? (
+        <div className="card card-pad mt no-print">
+          <h3 className="mb">Attachments</h3>
+          <AttachmentList files={est.attachments} />
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -1,40 +1,64 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
-import type { BizData, BusinessSettings, SalesTax } from '../lib/types';
+import type { BizData, BusinessSettings, SalesTax, TemplateKey } from '../lib/types';
+import { PLACEHOLDERS, TEMPLATE_GROUPS, TEMPLATE_LABEL, getTemplate, renderTemplate } from '../lib/templates';
 import { emptyBusiness } from '../lib/seed';
-import { download, readFileAsDataURL, today, uid } from '../lib/utils';
-import { AddressFields, Badge, Field, Menu, Modal, PageHeader, Tabs, confirmAction, toast } from '../components/ui';
+import { download, fmtDate, money, readFileAsDataURL, today, uid } from '../lib/utils';
+import { AddressFields, Badge, Field, Menu, Modal, PageHeader, confirmAction, toast } from '../components/ui';
 import { DocPreview } from '../components/DocPreview';
 
-type Tab = 'business' | 'taxes' | 'invoices' | 'preferences' | 'data' | 'businesses';
+type Tab = 'business' | 'taxes' | 'invoices' | 'templates' | 'preferences' | 'data' | 'businesses';
 
 const CURRENCIES = ['USD', 'CAD', 'EUR', 'GBP', 'AUD', 'NZD', 'MXN', 'BRL', 'COP', 'CLP', 'ARS', 'PEN', 'INR', 'JPY', 'CNY', 'ZAR', 'NGN', 'KES', 'CHF', 'SEK'];
 
+const SECTIONS: { title: string; items: { tab?: Tab; to?: string; label: string }[] }[] = [
+  { title: 'Business', items: [{ tab: 'business', label: 'Business profile' }, { tab: 'businesses', label: 'Your businesses' }] },
+  {
+    title: 'Sales & Payments',
+    items: [
+      { tab: 'invoices', label: 'Invoices and estimates' },
+      { tab: 'templates', label: 'Message templates' },
+      { to: '/sales/payments-setup', label: 'Payments' },
+    ],
+  },
+  { title: 'Accounting', items: [{ tab: 'preferences', label: 'Dates & currency' }, { tab: 'taxes', label: 'Sales taxes' }] },
+  { title: 'Payroll', items: [{ to: '/payroll/setup', label: 'Payroll setup' }] },
+  { title: 'Other', items: [{ tab: 'data', label: 'Data export & backup' }] },
+];
+
 export function Settings() {
   const [sp, setSp] = useSearchParams();
+  const nav = useNavigate();
   const tab = (sp.get('tab') as Tab) || 'business';
+  const current = SECTIONS.flatMap((x) => x.items).find((i) => i.tab === tab);
   return (
     <div>
-      <PageHeader title="Settings" />
-      <Tabs
-        value={tab}
-        onChange={(t) => setSp({ tab: t })}
-        tabs={[
-          { value: 'business', label: 'Business profile' },
-          { value: 'taxes', label: 'Sales taxes' },
-          { value: 'invoices', label: 'Invoice customization' },
-          { value: 'preferences', label: 'Preferences' },
-          { value: 'businesses', label: 'Businesses' },
-          { value: 'data', label: 'Backup & data' },
-        ]}
-      />
-      {tab === 'business' && <BusinessProfile />}
-      {tab === 'taxes' && <Taxes />}
-      {tab === 'invoices' && <InvoiceCustomization />}
-      {tab === 'preferences' && <Preferences />}
-      {tab === 'businesses' && <Businesses />}
-      {tab === 'data' && <DataTab />}
+      <PageHeader title="Settings" sub={current?.label} />
+      <div className="settings-layout">
+        <nav className="card settings-nav" aria-label="Settings sections">
+          {SECTIONS.map((sec) => (
+            <div key={sec.title}>
+              <h4>{sec.title}</h4>
+              {sec.items.map((i) => (
+                <button key={i.label} className={i.tab === tab ? 'on' : ''} aria-current={i.tab === tab ? 'page' : undefined} onClick={() => (i.to ? nav(i.to) : setSp({ tab: i.tab! }))}>
+                  {i.label}
+                  {i.to ? ' ↗' : ''}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div>
+          {tab === 'business' && <BusinessProfile />}
+          {tab === 'taxes' && <Taxes />}
+          {tab === 'invoices' && <InvoiceCustomization />}
+          {tab === 'templates' && <MessageTemplates />}
+          {tab === 'preferences' && <Preferences />}
+          {tab === 'businesses' && <Businesses />}
+          {tab === 'data' && <DataTab />}
+        </div>
+      </div>
     </div>
   );
 }
@@ -198,76 +222,290 @@ function TaxForm({ initial, onClose }: { initial?: SalesTax; onClose: () => void
   );
 }
 
+function DayBoxes({ label, options, value, onChange, fmt }: { label: string; options: number[]; value: number[]; onChange: (v: number[]) => void; fmt: (n: number) => string }) {
+  return (
+    <div>
+      <div className="strong small mb-s">{label}</div>
+      <div className="dayboxes">
+        {options.map((n) => (
+          <label key={n}>
+            <input type="checkbox" checked={value.includes(n)} onChange={(e) => onChange(e.target.checked ? [...value, n].sort((a, b) => a - b) : value.filter((x) => x !== n))} />
+            {fmt(n)}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const TERM_OPTIONS = [0, 7, 15, 30, 45, 60, 90];
+
 function InvoiceCustomization() {
   const { d, s, set, save } = useSettingsForm();
   const preview: BizData = { ...d, settings: s };
   const sampleCustomer = d.customers[0]?.id || '';
+  const saveBtn = (
+    <div className="mt">
+      <button className="btn primary" onClick={save}>
+        Save all changes
+      </button>
+    </div>
+  );
   return (
-    <div className="grid cols-2">
+    <div className="stack">
+      <div className="grid cols-2" style={{ alignItems: 'start' }}>
+        <div className="card card-pad">
+          <h3 className="mb">General settings</h3>
+          <div className="form-grid">
+            <Field label="Logo" className="full">
+              <input type="file" accept="image/*" onChange={async (e) => e.target.files?.[0] && set({ logoDataUrl: await readFileAsDataURL(e.target.files[0]) })} />
+            </Field>
+            {s.logoDataUrl && (
+              <div className="row full" style={{ gap: 12 }}>
+                <img src={s.logoDataUrl} alt="Your logo" style={{ maxHeight: 60, maxWidth: 160 }} />
+                <button className="btn sm" onClick={() => set({ logoDataUrl: undefined })}>
+                  Remove logo
+                </button>
+              </div>
+            )}
+            <label className="check full">
+              <input type="checkbox" checked={s.displayLogo !== false} onChange={(e) => set({ displayLogo: e.target.checked })} /> Display logo on invoices and estimates
+            </label>
+            <Field label="Accent color">
+              <input type="color" value={s.accentColor} onChange={(e) => set({ accentColor: e.target.value })} style={{ height: 40, padding: 2 }} />
+            </Field>
+            <Field label="Template">
+              <select value={s.template} onChange={(e) => set({ template: e.target.value as BusinessSettings['template'] })}>
+                <option value="contemporary">Contemporary</option>
+                <option value="modern">Modern</option>
+                <option value="classic">Classic</option>
+              </select>
+            </Field>
+            <label className="check full">
+              <input type="checkbox" checked={s.showItemDescription} onChange={(e) => set({ showItemDescription: e.target.checked })} /> Show item descriptions
+            </label>
+          </div>
+          {saveBtn}
+        </div>
+        <div style={{ transform: 'scale(0.85)', transformOrigin: 'top center' }}>
+          <DocPreview
+            d={preview}
+            kind="invoice"
+            number={`${s.invoicePrefix}${s.nextInvoiceNumber}`}
+            customerId={sampleCustomer}
+            date={today()}
+            dueLabel="Payment Due"
+            dueDate={today()}
+            summary={s.invoiceSubheading}
+            items={[{ id: 'x', description: 'Sample product or service', qty: 2, price: 150, accountId: '', taxIds: [] }]}
+            notes={s.invoiceNotes}
+            footer={s.invoiceFooter}
+            payments={[]}
+          />
+        </div>
+      </div>
+
       <div className="card card-pad">
+        <h3 className="mb">Invoice settings</h3>
         <div className="form-grid">
-          <Field label="Template" className="full">
-            <select value={s.template} onChange={(e) => set({ template: e.target.value as BusinessSettings['template'] })}>
-              <option value="contemporary">Contemporary</option>
-              <option value="classic">Classic</option>
-              <option value="modern">Modern (serif)</option>
+          <Field label="Default payment terms" hint="Does not apply to recurring invoices">
+            <select value={s.defaultTermsDays} onChange={(e) => set({ defaultTermsDays: Number(e.target.value) })}>
+              {[...new Set([...TERM_OPTIONS, s.defaultTermsDays])].sort((a, b) => a - b).map((t) => (
+                <option key={t} value={t}>
+                  {t === 0 ? 'Due upon receipt' : `Within ${t} days`}
+                </option>
+              ))}
             </select>
           </Field>
-          <Field label="Accent color">
-            <input type="color" value={s.accentColor} onChange={(e) => set({ accentColor: e.target.value })} style={{ height: 40, padding: 2 }} />
-          </Field>
-          <Field label="Logo">
-            <input type="file" accept="image/*" onChange={async (e) => e.target.files?.[0] && set({ logoDataUrl: await readFileAsDataURL(e.target.files[0]) })} />
-          </Field>
-          {s.logoDataUrl && (
-            <button className="btn sm" onClick={() => set({ logoDataUrl: undefined })}>
-              Remove logo
-            </button>
-          )}
-          <Field label="Default invoice title">
+          <Field label="Default title *" hint="You can change this on each invoice">
             <input value={s.invoiceTitle} onChange={(e) => set({ invoiceTitle: e.target.value })} />
           </Field>
-          <Field label="Default estimate title">
-            <input value={s.estimateTitle} onChange={(e) => set({ estimateTitle: e.target.value })} />
+          <Field label="Default subheading" hint="Shown below the title. Useful for things like ABN numbers.">
+            <input value={s.invoiceSubheading || ''} onChange={(e) => set({ invoiceSubheading: e.target.value })} />
           </Field>
-          <Field label="Default payment terms (days)">
-            <input type="number" min="0" value={s.defaultTermsDays} onChange={(e) => set({ defaultTermsDays: Number(e.target.value) })} />
-          </Field>
-          <Field label="Estimates valid for (days)">
-            <input type="number" min="0" value={s.defaultEstimateDays} onChange={(e) => set({ defaultEstimateDays: Number(e.target.value) })} />
-          </Field>
-          <Field label="Default notes / terms" className="full">
-            <textarea value={s.invoiceNotes} onChange={(e) => set({ invoiceNotes: e.target.value })} />
-          </Field>
-          <Field label="Default footer" className="full">
+          <Field label="Default footer" hint="Shown at the bottom of each invoice">
             <input value={s.invoiceFooter} onChange={(e) => set({ invoiceFooter: e.target.value })} />
           </Field>
-          <label className="check full">
-            <input type="checkbox" checked={s.showItemDescription} onChange={(e) => set({ showItemDescription: e.target.checked })} /> Show item descriptions on invoices
-          </label>
+          <Field label="Default notes / terms" className="full" hint="Appears on each invoice. You can override it when you create an invoice.">
+            <textarea value={s.invoiceNotes} onChange={(e) => set({ invoiceNotes: e.target.value })} />
+          </Field>
         </div>
-        <div className="mt r">
-          <button className="btn primary" onClick={save}>
-            Save
-          </button>
-        </div>
+        {saveBtn}
       </div>
-      <div style={{ transform: 'scale(0.85)', transformOrigin: 'top center' }}>
-        <DocPreview
-          d={preview}
-          kind="invoice"
-          number={`${s.invoicePrefix}${s.nextInvoiceNumber}`}
-          customerId={sampleCustomer}
-          date={today()}
-          dueLabel="Payment Due"
-          dueDate={today()}
-          items={[{ id: 'x', description: 'Sample product or service', qty: 2, price: 150, accountId: '', taxIds: [] }]}
-          notes={s.invoiceNotes}
-          footer={s.invoiceFooter}
-          payments={[]}
-        />
+
+      <div className="card card-pad stack">
+        <h3>Reminder settings</h3>
+        <p className="muted small" style={{ margin: 0 }}>
+          Ledgerwell tracks when each unpaid invoice needs a reminder and lists them on your dashboard and invoice list. Because the app has no mail server, you send each one with a single click from your own email app, using your “Invoice reminder” message template.
+        </p>
+        <DayBoxes label="Reminders after the due date" options={[0, 3, 7, 14, 30]} value={s.reminderAfter || []} onChange={(reminderAfter) => set({ reminderAfter })} fmt={(n) => (n === 0 ? 'On due date' : `${n} days after`)} />
+        <DayBoxes label="Reminders before the due date" options={[14, 7, 3, 1]} value={s.reminderBefore || []} onChange={(reminderBefore) => set({ reminderBefore })} fmt={(n) => `${n} day${n > 1 ? 's' : ''} before`} />
+        <div>{saveBtn}</div>
+      </div>
+
+      <div className="card card-pad">
+        <h3 className="mb">Estimate settings</h3>
+        <div className="form-grid">
+          <Field label="Default valid until" hint="You can change this on each estimate">
+            <select value={s.defaultEstimateDays} onChange={(e) => set({ defaultEstimateDays: Number(e.target.value) })}>
+              {[...new Set([7, 14, 30, 45, 60, 90, s.defaultEstimateDays])].sort((a, b) => a - b).map((t) => (
+                <option key={t} value={t}>
+                  {t} days
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Default title *">
+            <input value={s.estimateTitle} onChange={(e) => set({ estimateTitle: e.target.value })} />
+          </Field>
+          <Field label="Default subheading">
+            <input value={s.estimateSubheading || ''} onChange={(e) => set({ estimateSubheading: e.target.value })} />
+          </Field>
+          <Field label="Default footer">
+            <input value={s.estimateFooter || ''} onChange={(e) => set({ estimateFooter: e.target.value })} />
+          </Field>
+          <Field label="Default notes / terms" className="full">
+            <textarea value={s.estimateNotes || ''} onChange={(e) => set({ estimateNotes: e.target.value })} placeholder="e.g. The prices in this quote do not include materials." />
+          </Field>
+        </div>
+        {saveBtn}
       </div>
     </div>
+  );
+}
+
+function MessageTemplates() {
+  const d = useBiz();
+  const updateSettings = useStore((s) => s.updateSettings);
+  const [edit, setEdit] = useState<TemplateKey | null>(null);
+  return (
+    <div className="stack">
+      <p className="muted" style={{ margin: 0 }}>
+        Add your own voice to your invoices and estimates with custom messages. They are used when Ledgerwell opens an email for you.
+      </p>
+      {TEMPLATE_GROUPS.map((g) => (
+        <div key={g.title} className="card">
+          <div className="card-head">
+            <h3>{g.title}</h3>
+          </div>
+          <table className="t">
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th className="hide-sm">Subject</th>
+                <th className="r">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {g.keys.map((k) => (
+                <tr key={k} className="click" onClick={() => setEdit(k)}>
+                  <td>
+                    <span className="strong">{TEMPLATE_LABEL[k]}</span> {d.settings.templates?.[k] && <Badge tone="brand">Customized</Badge>}
+                  </td>
+                  <td className="muted hide-sm">{getTemplate(d, k).subject}</td>
+                  <td className="r">
+                    <button className="btn sm" aria-label={`Edit ${TEMPLATE_LABEL[k]} template`}>
+                      ✎ Edit
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      {edit && (
+        <TemplateForm
+          k={edit}
+          onClose={() => setEdit(null)}
+          onSave={(t) => {
+            const templates = { ...(d.settings.templates || {}) };
+            if (t) templates[edit] = t;
+            else delete templates[edit];
+            updateSettings({ templates });
+            toast(t ? 'Template saved' : 'Template reset to default');
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function TemplateForm({ k, onClose, onSave }: { k: TemplateKey; onClose: () => void; onSave: (t: { subject: string; body: string } | null) => void }) {
+  const d = useBiz();
+  const [t, setT] = useState(() => ({ ...getTemplate(d, k) }));
+  const sample = renderTemplate(d, k, {
+    customer: 'Alex Rivera',
+    number: `${d.settings.invoicePrefix}1042`,
+    total: money(1250),
+    amountDue: money(750),
+    dueDate: fmtDate(today()),
+    paymentAmount: money(500),
+    paymentDate: fmtDate(today()),
+    payLink: d.settings.paymentsEnabled && d.settings.paymentLink ? d.settings.paymentLink : undefined,
+  });
+  return (
+    <Modal
+      title={`${TEMPLATE_LABEL[k]} message`}
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            className="btn"
+            onClick={() => {
+              onSave(null);
+              onClose();
+            }}
+          >
+            Reset to default
+          </button>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn primary"
+            onClick={() => {
+              if (!t.subject.trim()) return toast('Subject is required');
+              onSave(t);
+              onClose();
+            }}
+          >
+            Save
+          </button>
+        </>
+      }
+    >
+      <div className="grid cols-2">
+        <div className="stack">
+          <Field label="Subject">
+            <input value={t.subject} onChange={(e) => setT({ ...t, subject: e.target.value })} />
+          </Field>
+          <Field label="Message">
+            <textarea rows={12} value={t.body} onChange={(e) => setT({ ...t, body: e.target.value })} />
+          </Field>
+          <div className="small muted">
+            Placeholders (click to insert):
+            <div className="row wrap mt-s" style={{ gap: 6 }}>
+              {PLACEHOLDERS.map((p) => (
+                <button key={p.key} type="button" className="chip" title={p.help} onClick={() => setT({ ...t, body: `${t.body}{${p.key}}` })}>
+                  {`{${p.key}}`}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div>
+          <div className="strong small mb-s">Preview with sample data</div>
+          <div className="card card-pad" style={{ background: 'var(--bg)' }}>
+            <div className="strong">{sample.subject}</div>
+            <div className="mt-s small" style={{ whiteSpace: 'pre-wrap' }}>
+              {sample.body}
+            </div>
+          </div>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

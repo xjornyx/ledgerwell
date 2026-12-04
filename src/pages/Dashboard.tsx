@@ -5,6 +5,7 @@ import { useBiz, useStore } from '../lib/store';
 import { billInfo, displayBalance, invoiceInfo, invoiceIsPosted, monthlySeries, postings, profitAndLoss, rawBalance } from '../lib/ledger';
 import { addMonths, daysBetween, fiscalYearRange, money, parseISO, round2, today } from '../lib/utils';
 import { Badge, Modal, PageHeader } from '../components/ui';
+import { remindersDue } from '../lib/reminders';
 
 // Categorical slots 1 & 2 from the validated reference palette (money in / money out).
 const SERIES_IN = '#257de0';
@@ -133,6 +134,7 @@ export default function Dashboard() {
 
   const cashAccounts = d.accounts.filter((a) => a.isPayment && !a.archived);
   const unreviewed = d.transactions.filter((x) => !x.reviewed).length;
+  const reminders = remindersDue(d, t).length;
   const drafts = d.invoices.filter((i) => i.status === 'draft' || i.status === 'unsent').length;
   const overdueCount = d.invoices.filter((i) => invoiceIsPosted(i) && invoiceInfo(i, d.taxes).status === 'Overdue').length;
 
@@ -185,10 +187,15 @@ export default function Dashboard() {
         </div>
       )}
 
-      {show('actions') && (unreviewed > 0 || drafts > 0 || overdueCount > 0) && (
+      {show('actions') && (unreviewed > 0 || drafts > 0 || overdueCount > 0 || reminders > 0) && (
         <div className="card card-pad mb">
           <h3>Things you can do</h3>
           <div className="row wrap mt-s" style={{ gap: 8 }}>
+            {reminders > 0 && (
+              <button className="btn sm" onClick={() => nav('/sales/invoices')}>
+                <Badge tone="warn">{reminders}</Badge> payment reminders to send
+              </button>
+            )}
             {overdueCount > 0 && (
               <button className="btn sm" onClick={() => nav('/sales/invoices')}>
                 <Badge tone="danger">{overdueCount}</Badge> overdue invoices — send reminders

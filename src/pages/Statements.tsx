@@ -4,6 +4,7 @@ import { useBiz } from '../lib/store';
 import { invoiceInfo, invoiceIsPosted } from '../lib/ledger';
 import { addMonths, calcTotals, fmtDate, formatAddress, money, round2, today } from '../lib/utils';
 import { Empty, Field, PageHeader } from '../components/ui';
+import { openEmail, renderTemplate } from '../lib/templates';
 
 export function Statements() {
   const d = useBiz();
@@ -149,8 +150,8 @@ export function Statements() {
   const email = () => {
     if (!c) return;
     const outstanding = round2(invs.reduce((x, i) => x + invoiceInfo(i, d.taxes).due, 0));
-    const body = `Hi ${c.contactName || c.name},\n\nYour current balance with ${s.name} is ${money(outstanding)}. Please find your statement attached.\n\nThank you,\n${s.name}`;
-    window.location.href = `mailto:${c.email || ''}?subject=${encodeURIComponent(`Statement from ${s.name}`)}&body=${encodeURIComponent(body)}`;
+    const m = renderTemplate(d, 'statement', { customer: c.contactName || c.name, amountDue: money(outstanding) });
+    openEmail(c.email, m.subject, m.body);
   };
 
   return (
