@@ -70,6 +70,13 @@ export function DocPreview({
           {s.phone && <div>{s.phone}</div>}
           {s.email && <div>{s.email}</div>}
           {s.website && <div>{s.website}</div>}
+          {d.taxes
+            .filter((t) => t.showTaxNumber && t.taxNumber && items.some((li) => li.taxIds?.includes(t.id)))
+            .map((t) => (
+              <div key={t.id} className="small">
+                {t.abbreviation} {t.taxNumber}
+              </div>
+            ))}
         </div>
       </div>
       <div className="doc-meta">

@@ -1222,3 +1222,44 @@ label.drop-opt:hover {
 .mb-s {
   margin-bottom: 6px;
 }
+
+.report-group {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) 2fr;
+}
+.report-link {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+}
+.report-link:first-child {
+  border-top: 0;
+}
+.report-link:hover {
+  background: var(--line-2);
+}
+.report-head-row td {
+  background: var(--line-2);
+}
+@media (max-width: 760px) {
+  .report-group {
+    grid-template-columns: 1fr;
+  }
+  .report-link {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .report-link:first-child {
+    border-top: 1px solid var(--line);
+  }
+}
+.check input[type='checkbox'],
+.check input[type='radio'] {
+  flex: none;
+}

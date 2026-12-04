@@ -90,3 +90,31 @@ describe('split transactions', () => {
     expect(by('meal')).toBe(40);
   });
 });
+
+describe('compound tax and new reports', () => {
+  it('charges a compound tax on the price plus the other taxes, and keeps the books balanced', async () => {
+    const { calcTotals } = await import('../utils');
+    const d = emptyBusiness();
+    d.accounts.push({ id: 'g', name: 'GST', type: 'liability', subtype: 'Sales Taxes' }, { id: 'q', name: 'QST', type: 'liability', subtype: 'Sales Taxes' });
+    d.taxes.push({ id: 'gst', name: 'GST', abbreviation: 'GST', rate: 5, recoverable: true, accountId: 'g' }, { id: 'qst', name: 'QST', abbreviation: 'QST', rate: 10, recoverable: true, accountId: 'q', compound: true });
+    const t = calcTotals([{ id: 'l', description: 'x', qty: 1, price: 100, accountId: 'acc_sales', taxIds: ['gst', 'qst'] }], d.taxes);
+    expect(t.taxes.find((x) => x.tax.id === 'gst')!.amount).toBe(5);
+    expect(t.taxes.find((x) => x.tax.id === 'qst')!.amount).toBe(10.5);
+    expect(t.total).toBe(115.5);
+    d.customers.push({ id: 'c', name: 'C' });
+    d.invoices.push({ id: 'i', number: '1', customerId: 'c', date: '2026-01-01', dueDate: '2026-01-31', status: 'sent', createdAt: '2026-01-01', items: [{ id: 'l', description: 'x', qty: 1, price: 100, accountId: 'acc_sales', taxIds: ['gst', 'qst'] }], payments: [{ id: 'p', date: '2026-01-05', amount: 120, accountId: 'acc_checking', method: 'Cash' }] });
+    d.transactions.push({ id: 'tx', date: '2026-01-06', description: 'Supplies', accountId: 'acc_checking', amount: -115.5, reviewed: true, taxIds: ['gst', 'qst'] });
+    expect(round2(postings(d).reduce((s, p) => s + p.amount, 0))).toBe(0);
+    const { customerCredits } = await import('../ledger');
+    expect(customerCredits(d, '2026-12-31')).toEqual([{ id: 'c', name: 'C', credit: 4.5, invoices: ['1'] }]);
+  });
+
+  it('summarizes payroll and contractor payments', async () => {
+    const { payrollSummary, contractorPayments } = await import('../ledger');
+    const d = demoBusiness();
+    const rows = payrollSummary(d, '1970-01-01', '2999-12-31');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(round2(r.gross - r.withholding - r.deductions)).toBeCloseTo(r.net, 2);
+    expect(contractorPayments(d, '1970-01-01', '2999-12-31').length).toBe(d.vendors.filter((v) => v.contractor).length);
+  });
+});

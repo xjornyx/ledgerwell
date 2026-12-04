@@ -36,6 +36,11 @@ export interface SalesTax {
   abbreviation: string;
   rate: number; // percent
   taxNumber?: string;
+  description?: string;
+  /** Print the tax number on invoices and estimates. */
+  showTaxNumber?: boolean;
+  /** Charged on the item price plus the other (non-compound) taxes on the same item. */
+  compound?: boolean;
   recoverable: boolean;
   accountId: string;
   archived?: boolean;

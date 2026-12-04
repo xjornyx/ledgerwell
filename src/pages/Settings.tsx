@@ -130,7 +130,7 @@ function Taxes() {
                 <div className="strong">
                   {t.name} ({t.abbreviation}) {t.archived && <Badge>Archived</Badge>}
                 </div>
-                <div className="muted small">{t.taxNumber ? `Tax number ${t.taxNumber}` : 'No tax number'} · {t.recoverable ? 'Recoverable' : 'Not recoverable'}</div>
+                <div className="muted small">{t.taxNumber ? `Tax number ${t.taxNumber}` : 'No tax number'} · {t.recoverable ? 'Recoverable' : 'Not recoverable'}{t.compound ? ' · Compound' : ''}{t.showTaxNumber ? ' · Number shown on invoices' : ''}</div>
               </td>
               <td className="r strong">{t.rate}%</td>
               <td className="r">
@@ -167,7 +167,7 @@ function TaxForm({ initial, onClose }: { initial?: SalesTax; onClose: () => void
   const [t, setT] = useState<SalesTax>(initial ?? { id: uid(), name: '', abbreviation: '', rate: 0, recoverable: true, accountId: '' });
   return (
     <Modal
-      title={initial ? 'Edit sales tax' : 'Add a sales tax'}
+      title={initial ? 'Edit sales tax' : 'Create a sales tax'}
       onClose={onClose}
       footer={
         <>
@@ -178,6 +178,7 @@ function TaxForm({ initial, onClose }: { initial?: SalesTax; onClose: () => void
             className="btn primary"
             onClick={() => {
               if (!t.name.trim() || !t.abbreviation.trim()) return toast('Name and abbreviation are required');
+              if (!(t.rate >= 0 && t.rate <= 100)) return toast('Tax rate should be a number from 0 to 100, without a percent sign');
               mutate((dd) => {
                 let accountId = t.accountId;
                 if (!accountId || !dd.accounts.some((a) => a.id === accountId)) {
@@ -208,14 +209,23 @@ function TaxForm({ initial, onClose }: { initial?: SalesTax; onClose: () => void
         <Field label="Abbreviation *">
           <input value={t.abbreviation} onChange={(e) => setT({ ...t, abbreviation: e.target.value })} placeholder="e.g. ST" />
         </Field>
-        <Field label="Rate (%)">
-          <input type="number" step="0.001" value={t.rate} onChange={(e) => setT({ ...t, rate: Number(e.target.value) })} />
+        <Field label="Description" className="full">
+          <textarea value={t.description || ''} onChange={(e) => setT({ ...t, description: e.target.value })} />
         </Field>
-        <Field label="Tax number">
+        <Field label="Your tax number">
           <input value={t.taxNumber || ''} onChange={(e) => setT({ ...t, taxNumber: e.target.value })} />
         </Field>
+        <Field label="Tax rate (%) *" hint="A number only, without a percent sign">
+          <input type="number" step="0.0001" min="0" max="100" value={t.rate} onChange={(e) => setT({ ...t, rate: Number(e.target.value) })} />
+        </Field>
         <label className="check full">
-          <input type="checkbox" checked={t.recoverable} onChange={(e) => setT({ ...t, recoverable: e.target.checked })} /> This tax is recoverable (you can claim tax paid on purchases)
+          <input type="checkbox" checked={!!t.showTaxNumber} onChange={(e) => setT({ ...t, showTaxNumber: e.target.checked })} /> Show tax number on invoices
+        </label>
+        <label className="check full">
+          <input type="checkbox" checked={t.recoverable} onChange={(e) => setT({ ...t, recoverable: e.target.checked })} /> This tax is recoverable — you can claim back the tax you pay on purchases, so it's tracked separately instead of added to the expense
+        </label>
+        <label className="check full">
+          <input type="checkbox" checked={!!t.compound} onChange={(e) => setT({ ...t, compound: e.target.checked })} /> This is a compound tax — charged on the price plus the other taxes on the same item
         </label>
       </div>
     </Modal>

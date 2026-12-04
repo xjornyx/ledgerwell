@@ -111,6 +111,16 @@ export function lineAmount(li: LineItem): number {
   return round2((Number(li.qty) || 0) * (Number(li.price) || 0));
 }
 
+/**
+ * Effective rate (%) of each tax applied together to one item. A compound tax is charged on the
+ * price plus the non-compound taxes, so its effective rate is rate × (1 + other rates / 100).
+ */
+export function effectiveRates(taxIds: string[] | undefined, taxes: SalesTax[]): { tax: SalesTax; eff: number }[] {
+  const list = (taxIds || []).map((id) => taxes.find((t) => t.id === id)).filter((t): t is SalesTax => !!t);
+  const simple = list.filter((t) => !t.compound).reduce((s, t) => s + t.rate, 0);
+  return list.map((tax) => ({ tax, eff: tax.compound ? tax.rate * (1 + simple / 100) : tax.rate }));
+}
+
 export function calcTotals(items: LineItem[], taxes: SalesTax[], discount = 0): DocTotals {
   const subtotal = round2(items.reduce((s, li) => s + lineAmount(li), 0));
   const disc = Math.min(Math.max(0, discount || 0), subtotal);
@@ -118,13 +128,11 @@ export function calcTotals(items: LineItem[], taxes: SalesTax[], discount = 0): 
   const map = new Map<string, { tax: SalesTax; amount: number; base: number }>();
   for (const li of items) {
     const base = lineAmount(li) * ratio;
-    for (const tid of li.taxIds || []) {
-      const tax = taxes.find((t) => t.id === tid);
-      if (!tax) continue;
-      const e = map.get(tid) || { tax, amount: 0, base: 0 };
-      e.amount += (base * tax.rate) / 100;
+    for (const { tax, eff } of effectiveRates(li.taxIds, taxes)) {
+      const e = map.get(tax.id) || { tax, amount: 0, base: 0 };
+      e.amount += (base * eff) / 100;
       e.base += base;
-      map.set(tid, e);
+      map.set(tax.id, e);
     }
   }
   const tlist = [...map.values()].map((e) => ({ ...e, amount: round2(e.amount), base: round2(e.base) }));

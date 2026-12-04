@@ -1,5 +1,5 @@
 import type { Account, AccountType, Bill, BizData, Invoice, SalesTax, SystemAccount, Transaction } from './types';
-import { calcTotals, daysBetween, lineAmount, round2, sumPayments, today } from './utils';
+import { calcTotals, daysBetween, effectiveRates, lineAmount, round2, sumPayments, today } from './utils';
 
 export type SourceType = 'invoice' | 'invoicePayment' | 'bill' | 'billPayment' | 'transaction' | 'journal' | 'payroll' | 'opening';
 
@@ -134,10 +134,8 @@ export function postings(d: BizData): Posting[] {
     push({ date: b.date, accountId: AP, amount: -t.total, source: 'bill', sourceId: b.id, description: desc, contactId: b.vendorId });
     for (const li of b.items) {
       let v = lineAmount(li);
-      for (const tid of li.taxIds) {
-        const tax = taxById.get(tid);
-        if (!tax) continue;
-        const tv = round2((lineAmount(li) * tax.rate) / 100);
+      for (const { tax, eff } of effectiveRates(li.taxIds, d.taxes)) {
+        const tv = round2((lineAmount(li) * eff) / 100);
         if (tax.recoverable) push({ date: b.date, accountId: tax.accountId, amount: tv, source: 'bill', sourceId: b.id, description: `${desc} – ${tax.abbreviation}`, contactId: b.vendorId });
         else v += tv;
       }
@@ -222,12 +220,12 @@ function transactionPostings(
     const desc = part.description ? `${tx.description} – ${part.description}` : tx.description;
     let cat = part.categoryId && accById.has(part.categoryId) ? part.categoryId : undefined;
     if (!cat) cat = sysAccount(d, part.amount >= 0 ? 'uncatIncome' : 'uncatExpense');
-    const taxes = (part.taxIds || []).map((t) => taxById.get(t)).filter((t): t is SalesTax => !!t);
-    const totalRate = taxes.reduce((s, t) => s + t.rate, 0);
+    const taxes = effectiveRates(part.taxIds, [...taxById.values()]);
+    const totalRate = taxes.reduce((s, t) => s + t.eff, 0);
     let remaining = -part.amount;
     if (taxes.length && totalRate > 0) {
-      for (const t of taxes) {
-        const share = round2((-part.amount * t.rate) / (100 + totalRate));
+      for (const { tax: t, eff } of taxes) {
+        const share = round2((-part.amount * eff) / (100 + totalRate));
         // deposits: tax collected (liability credit). withdrawals: only recoverable taxes are claimed.
         if (part.amount >= 0 || t.recoverable) {
           res.push({ ...base, accountId: t.accountId, amount: share, description: `${desc} – ${t.abbreviation}` });
@@ -415,17 +413,18 @@ export function salesTaxReport(d: BizData, from: string, to: string) {
     }
     for (const b of d.bills) {
       if (b.date < from || b.date > to) continue;
-      for (const li of b.items)
-        if (li.taxIds.includes(tax.id)) {
-          purchases += lineAmount(li);
-          paidOnPurchases += (lineAmount(li) * tax.rate) / 100;
-        }
+      const bt = calcTotals(b.items, d.taxes).taxes.find((x) => x.tax.id === tax.id);
+      if (bt) {
+        purchases += bt.base;
+        paidOnPurchases += bt.amount;
+      }
     }
     for (const tx0 of d.transactions.flatMap((t) => txParts(t).map((p) => ({ ...p, date: t.date })))) {
       const tx = tx0;
       if (tx.date < from || tx.date > to || !tx.taxIds?.includes(tax.id)) continue;
-      const totalRate = (tx.taxIds || []).reduce((s, id) => s + (d.taxes.find((t) => t.id === id)?.rate || 0), 0);
-      const share = (Math.abs(tx.amount) * tax.rate) / (100 + totalRate);
+      const rates = effectiveRates(tx.taxIds, d.taxes);
+      const totalRate = rates.reduce((s, r) => s + r.eff, 0);
+      const share = (Math.abs(tx.amount) * (rates.find((r) => r.tax.id === tax.id)?.eff || 0)) / (100 + totalRate);
       const net = Math.abs(tx.amount) - (Math.abs(tx.amount) * totalRate) / (100 + totalRate);
       if (tx.amount >= 0) {
         sales += net;
@@ -662,4 +661,96 @@ export function lastActivity(d: BizData): Map<string, string> {
   const m = new Map<string, string>();
   for (const p of postings(d)) if (p.source !== 'opening') m.set(p.accountId, p.date);
   return m;
+}
+
+/** Income and expense by account for each tag — the data behind the side-by-side tag comparison. */
+export function tagComparison(d: BizData, from: string, to: string, tagKeys: string[]) {
+  const accById = new Map(d.accounts.map((a) => [a.id, a]));
+  const cells = new Map<string, number>(); // `${tag}|${account}` -> amount (income positive, expense positive)
+  const used = new Set<string>();
+  const want = new Set(tagKeys);
+  for (const p of postings(d)) {
+    if (p.date < from || p.date > to) continue;
+    const a = accById.get(p.accountId);
+    if (!a || (a.type !== 'income' && a.type !== 'expense')) continue;
+    for (const k of p.tagIds?.length ? p.tagIds : ['__untagged']) {
+      if (!want.has(k)) continue;
+      const key = `${k}|${a.id}`;
+      cells.set(key, (cells.get(key) || 0) + (a.type === 'income' ? -p.amount : p.amount));
+      used.add(a.id);
+    }
+  }
+  const accounts = d.accounts.filter((a) => used.has(a.id)).sort((x, y) => x.name.localeCompare(y.name));
+  const cell = (tag: string, acc: string) => round2(cells.get(`${tag}|${acc}`) || 0);
+  return {
+    income: accounts.filter((a) => a.type === 'income'),
+    expense: accounts.filter((a) => a.type === 'expense'),
+    cell,
+  };
+}
+
+/** Wages, withholdings, deductions and employer taxes per employee for payroll runs paid in the period. */
+export function payrollSummary(d: BizData, from: string, to: string) {
+  const rows = new Map<string, { gross: number; withholding: number; deductions: number; employerTax: number; net: number; hours: number; runs: number }>();
+  for (const r of d.payrollRuns) {
+    if (r.payDate < from || r.payDate > to) continue;
+    for (const l of r.lines) {
+      const e = rows.get(l.employeeId) || { gross: 0, withholding: 0, deductions: 0, employerTax: 0, net: 0, hours: 0, runs: 0 };
+      e.gross += l.gross;
+      e.withholding += l.withholding;
+      e.deductions += l.deductions;
+      e.employerTax += l.employerTax;
+      e.net += l.net;
+      e.hours += l.hours || 0;
+      e.runs += 1;
+      rows.set(l.employeeId, e);
+    }
+  }
+  return [...rows.entries()]
+    .map(([id, r]) => {
+      const emp = d.employees.find((e) => e.id === id);
+      return {
+        id,
+        name: emp ? `${emp.firstName} ${emp.lastName}` : '(removed employee)',
+        gross: round2(r.gross),
+        withholding: round2(r.withholding),
+        deductions: round2(r.deductions),
+        employerTax: round2(r.employerTax),
+        net: round2(r.net),
+        hours: round2(r.hours),
+        runs: r.runs,
+        cost: round2(r.gross + r.employerTax),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Amounts paid to vendors marked as 1099 contractors (bill payments and direct withdrawals) in the period. */
+export function contractorPayments(d: BizData, from: string, to: string) {
+  const ids = new Set(d.vendors.filter((v) => v.contractor).map((v) => v.id));
+  const paid = new Map<string, number>();
+  const add = (id: string, n: number) => paid.set(id, (paid.get(id) || 0) + n);
+  for (const b of d.bills) if (ids.has(b.vendorId)) for (const p of b.payments) if (p.date >= from && p.date <= to) add(b.vendorId, p.amount);
+  for (const t of d.transactions) if (t.vendorId && ids.has(t.vendorId) && t.amount < 0 && t.date >= from && t.date <= to) add(t.vendorId, -t.amount);
+  return [...ids].map((id) => {
+    const v = d.vendors.find((x) => x.id === id)!;
+    return { id, name: v.name, address: v.address, total: round2(paid.get(id) || 0) };
+  }).sort((a, b) => b.total - a.total);
+}
+
+/** Money customers have paid beyond what they owe on an invoice (overpayments held as credit). */
+export function customerCredits(d: BizData, asOf: string) {
+  const rows = new Map<string, { credit: number; invoices: string[] }>();
+  for (const i of d.invoices) {
+    if (!invoiceIsPosted(i)) continue;
+    const total = calcTotals(i.items, d.taxes, i.discount).total;
+    const paid = sumPayments(i.payments.filter((p) => p.date <= asOf));
+    if (paid - total > 0.004) {
+      const r = rows.get(i.customerId) || { credit: 0, invoices: [] };
+      r.credit += paid - total;
+      r.invoices.push(i.number);
+      rows.set(i.customerId, r);
+    }
+  }
+  return [...rows.entries()].map(([id, r]) => ({ id, name: d.customers.find((c) => c.id === id)?.name ?? '(deleted customer)', credit: round2(r.credit), invoices: r.invoices }));
 }

@@ -14,42 +14,68 @@ import {
   incomeByContact,
   profitAndLoss,
   profitByTag,
+  tagComparison,
+  payrollSummary,
+  contractorPayments,
+  customerCredits,
   salesTaxReport,
   sourceLink,
   type Section,
 } from '../lib/ledger';
-import { download, fiscalYearRange, fmtDate, money, round2, toCSV, today } from '../lib/utils';
-import { AccountSelect, DateRange, Empty, Field, PageHeader } from '../components/ui';
+import { download, fiscalYearRange, fmtDate, formatAddress, money, round2, toCSV, today } from '../lib/utils';
+import { AccountSelect, Badge, DateRange, Empty, Field, PageHeader } from '../components/ui';
+
+const GROUPS: { name: string; desc: string }[] = [
+  { name: 'Financial Statements', desc: 'Get a clear picture of how your business is doing. Use these core statements to understand your financial health.' },
+  { name: 'Taxes', desc: 'A detailed look at the taxes you owe, based on sales taxes collected and paid, and payments to contractors.' },
+  { name: 'Payroll', desc: 'Track payroll costs, including employee wages, deductions and your payroll tax liabilities.' },
+  { name: 'Tags', desc: 'Go beyond your standard statements. Use transaction tags for simple project-based accounting, to find the true profitability of any project, client or location.' },
+  { name: 'Customers', desc: 'Identify your highest value customers, track late payers, and stay on top of credits and amounts due.' },
+  { name: 'Vendors', desc: 'Track where your money goes, and how much you owe to vendors.' },
+  { name: 'Detailed Reporting', desc: "Dig into the details of your business's transactions, balances and accounts." },
+];
 
 const REPORTS: { key: string; title: string; desc: string; group: string }[] = [
-  { key: 'profit-and-loss', title: 'Profit & Loss (Income Statement)', desc: 'Shows your income, expenses, and net profit over a period.', group: 'Financial Statements' },
-  { key: 'balance-sheet', title: 'Balance Sheet', desc: 'Snapshot of what you own (assets), owe (liabilities) and equity on a date.', group: 'Financial Statements' },
+  { key: 'profit-and-loss', title: 'Profit & Loss (Income Statement)', desc: 'Your income, expenses, and net profit over a period.', group: 'Financial Statements' },
+  { key: 'balance-sheet', title: 'Balance Sheet', desc: 'A snapshot of what you own (assets), owe (liabilities) and equity on a date.', group: 'Financial Statements' },
   { key: 'cash-flow', title: 'Cash Flow', desc: 'Cash coming in and going out, by operating, investing and financing activity.', group: 'Financial Statements' },
-  { key: 'profit-by-tag', title: 'Profit & Loss by Tag', desc: 'Income, expenses and profit for each tag (project, location, department…).', group: 'Financial Statements' },
-  { key: 'sales-tax', title: 'Sales Tax Report', desc: 'Tax collected on sales and paid on purchases, and the net you owe.', group: 'Taxes' },
-  { key: 'income-by-customer', title: 'Income by Customer', desc: 'Sales and payments received from each customer.', group: 'Customers' },
-  { key: 'aged-receivables', title: 'Aged Receivables', desc: 'Unpaid and overdue invoices, grouped by how late they are.', group: 'Customers' },
-  { key: 'purchases-by-vendor', title: 'Purchases by Vendor', desc: 'Business purchases, grouped by vendor.', group: 'Vendors' },
-  { key: 'aged-payables', title: 'Aged Payables', desc: 'Unpaid and overdue bills, grouped by how late they are.', group: 'Vendors' },
-  { key: 'account-balances', title: 'Account Balances', desc: 'Balance of every account on your chart of accounts.', group: 'Detailed Reporting' },
-  { key: 'trial-balance', title: 'Trial Balance', desc: 'Debit and credit balances for every account — they must match.', group: 'Detailed Reporting' },
-  { key: 'account-transactions', title: 'Account Transactions (General Ledger)', desc: 'Every transaction in an account with running balance.', group: 'Detailed Reporting' },
+  { key: 'sales-tax', title: 'Sales Tax Report', desc: 'Taxes collected on sales and paid on purchases, to prepare tax returns and see what you owe.', group: 'Taxes' },
+  { key: 'contractors-1099', title: 'Contractor Payments (1099)', desc: 'Totals paid to vendors marked as 1099 contractors, to prepare 1099-NEC forms.', group: 'Taxes' },
+  { key: 'payroll', title: 'Payroll Reports', desc: 'Wages and taxes per employee, plus benefits and deductions withheld from regular wages.', group: 'Payroll' },
+  { key: 'profit-by-tag', title: 'Tag Comparison (Profit & Loss by Tag)', desc: 'A side-by-side comparison of income and expenses for the tags you choose.', group: 'Tags' },
+  { key: 'income-by-customer', title: 'Income by Customer', desc: 'Invoiced and paid income for every customer.', group: 'Customers' },
+  { key: 'aged-receivables', title: 'Aged Receivables', desc: 'Unpaid and overdue invoices for the last 30, 60, and 90+ days.', group: 'Customers' },
+  { key: 'customer-credits', title: 'Customer Credits', desc: 'Overpayments and other customer money held on account.', group: 'Customers' },
+  { key: 'purchases-by-vendor', title: 'Purchases by Vendor', desc: 'Purchases and bills for every vendor.', group: 'Vendors' },
+  { key: 'aged-payables', title: 'Aged Payables', desc: 'Unpaid and overdue bills for the last 30, 60, and 90+ days.', group: 'Vendors' },
+  { key: 'account-balances', title: 'Account Balances', desc: 'Summary view of balances and activity for all accounts.', group: 'Detailed Reporting' },
+  { key: 'trial-balance', title: 'Trial Balance', desc: 'Debit and credit balances for every account on one day — they must match.', group: 'Detailed Reporting' },
+  { key: 'account-transactions', title: 'Account Transactions (General Ledger)', desc: 'Every transaction in every account, with a running balance.', group: 'Detailed Reporting' },
 ];
 
 export function ReportsIndex() {
-  const groups = [...new Set(REPORTS.map((r) => r.group))];
   return (
     <div>
       <PageHeader title="Reports" sub="Get the clearest picture of how your business is doing." />
       <div className="stack">
-        {groups.map((g) => (
-          <div key={g}>
-            <h2 className="mb">{g}</h2>
-            <div className="grid cols-2 report-list">
-              {REPORTS.filter((r) => r.group === g).map((r) => (
-                <Link key={r.key} to={`/reports/${r.key}`} className="card">
-                  <h3 style={{ color: 'var(--brand-600)' }}>{r.title}</h3>
-                  <div className="muted mt-s">{r.desc}</div>
+        {GROUPS.map((g) => (
+          <div key={g.name} className="card report-group">
+            <div className="card-pad">
+              <h2 style={{ fontSize: 18 }}>{g.name}</h2>
+              <div className="muted small mt-s">{g.desc}</div>
+            </div>
+            <div>
+              {REPORTS.filter((r) => r.group === g.name).map((r) => (
+                <Link key={r.key} to={`/reports/${r.key}`} className="report-link">
+                  <span>
+                    <span className="strong" style={{ color: 'var(--brand-600)' }}>
+                      {r.title}
+                    </span>
+                    <span className="muted small" style={{ display: 'block' }}>
+                      {r.desc}
+                    </span>
+                  </span>
+                  <span aria-hidden>›</span>
                 </Link>
               ))}
             </div>
@@ -87,7 +113,8 @@ export function ReportView() {
   const [sp, setSp] = useSearchParams();
   const d = useBiz();
   const fy = fiscalYearRange(today(), d.settings.fiscalYearStartMonth);
-  const [range, setRange] = useState({ from: sp.get('from') || fy.from, to: sp.get('to') || (key === 'balance-sheet' || key?.startsWith('aged') || key === 'account-balances' || key === 'trial-balance' ? today() : fy.to) });
+  const [range, setRange] = useState({ from: sp.get('from') || fy.from, to: sp.get('to') || (key === 'balance-sheet' || key?.startsWith('aged') || key === 'account-balances' || key === 'trial-balance' || key === 'customer-credits' ? today() : fy.to) });
+  const [tagSel, setTagSel] = useState<string[] | null>(null);
   const meta = REPORTS.find((r) => r.key === key);
   if (!meta) return <Empty title="Report not found" action={<Link to="/reports">All reports</Link>} />;
 
@@ -195,35 +222,252 @@ export function ReportView() {
       break;
     }
     case 'profit-by-tag': {
-      const rows = profitByTag(d, from, to);
-      body = (
+      const totals = profitByTag(d, from, to);
+      const all = totals.map((r) => r.id);
+      const sel = (tagSel ?? all.slice(0, 6)).filter((x) => all.includes(x));
+      const cmp = tagComparison(d, from, to, sel);
+      const name = (id: string) => {
+        const r = totals.find((x) => x.id === id)!;
+        return `${r.group ? `${r.group}: ` : ''}${r.name}`;
+      };
+      const sum = (tag: string, accs: { id: string }[]) => round2(accs.reduce((x, a) => x + cmp.cell(tag, a.id), 0));
+      extra = (
+        <Field label="Tags to compare" className="full">
+          <div className="row wrap" style={{ gap: 6 }}>
+            {totals.map((r) => {
+              const on = sel.includes(r.id);
+              return (
+                <button key={r.id} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => setTagSel(on ? sel.filter((x) => x !== r.id) : [...sel, r.id])}>
+                  {on ? '✓ ' : '+ '}
+                  {name(r.id)}
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+      );
+      const block = (title: string, accs: typeof cmp.income) => (
+        <>
+          <tr className="report-head-row">
+            <td colSpan={sel.length + 1} className="strong">
+              {title}
+            </td>
+          </tr>
+          {accs.map((a) => (
+            <tr key={a.id}>
+              <td style={{ paddingLeft: 24 }}>{a.name}</td>
+              {sel.map((t) => (
+                <td key={t} className="r">
+                  {money(cmp.cell(t, a.id))}
+                </td>
+              ))}
+            </tr>
+          ))}
+          <tr>
+            <td className="strong">Total {title.toLowerCase()}</td>
+            {sel.map((t) => (
+              <td key={t} className="r strong">
+                {money(sum(t, accs))}
+              </td>
+            ))}
+          </tr>
+        </>
+      );
+      body = !sel.length ? (
+        <Empty title="Choose at least one tag to compare" />
+      ) : (
         <div className="table-wrap">
           <table className="t">
             <thead>
               <tr>
-                <th>Tag</th>
-                <th className="r">Income</th>
-                <th className="r">Expenses</th>
-                <th className="r">Net profit</th>
+                <th>Account</th>
+                {sel.map((t) => (
+                  <th key={t} className="r">
+                    {name(t)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block('Income', cmp.income)}
+              {block('Expenses', cmp.expense)}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>Net profit</td>
+                {sel.map((t) => (
+                  <td key={t} className="r">
+                    {money(round2(sum(t, cmp.income) - sum(t, cmp.expense)))}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          </table>
+          <p className="muted small" style={{ padding: '10px 14px', margin: 0 }}>
+            A transaction with several tags counts fully under each of them, so columns can add up to more than your total profit.
+          </p>
+        </div>
+      );
+      csv = [
+        ['Account', ...sel.map(name)],
+        ...cmp.income.map((a) => [a.name, ...sel.map((t) => cmp.cell(t, a.id))]),
+        ['Total income', ...sel.map((t) => sum(t, cmp.income))],
+        ...cmp.expense.map((a) => [a.name, ...sel.map((t) => cmp.cell(t, a.id))]),
+        ['Total expenses', ...sel.map((t) => sum(t, cmp.expense))],
+        ['Net profit', ...sel.map((t) => round2(sum(t, cmp.income) - sum(t, cmp.expense)))],
+      ];
+      break;
+    }
+    case 'payroll': {
+      const rows = payrollSummary(d, from, to);
+      const tot = (k: 'gross' | 'withholding' | 'deductions' | 'employerTax' | 'net' | 'cost') => round2(rows.reduce((x, r) => x + r[k], 0));
+      body = !rows.length ? (
+        <Empty title="No payroll in this period" />
+      ) : (
+        <>
+          <h3 className="card-pad" style={{ paddingBottom: 0 }}>Wages and taxes</h3>
+          <div className="table-wrap">
+            <table className="t">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th className="r">Gross pay</th>
+                  <th className="r">Employee taxes withheld</th>
+                  <th className="r">Employer taxes</th>
+                  <th className="r">Net pay</th>
+                  <th className="r">Total cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      {r.name}
+                      <div className="muted small">
+                        {r.runs} pay run{r.runs === 1 ? '' : 's'}
+                        {r.hours ? ` · ${r.hours} hours` : ''}
+                      </div>
+                    </td>
+                    <td className="r">{money(r.gross)}</td>
+                    <td className="r">{money(r.withholding)}</td>
+                    <td className="r">{money(r.employerTax)}</td>
+                    <td className="r">{money(r.net)}</td>
+                    <td className="r strong">{money(r.cost)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>Total</td>
+                  <td className="r">{money(tot('gross'))}</td>
+                  <td className="r">{money(tot('withholding'))}</td>
+                  <td className="r">{money(tot('employerTax'))}</td>
+                  <td className="r">{money(tot('net'))}</td>
+                  <td className="r">{money(tot('cost'))}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <h3 className="card-pad" style={{ paddingBottom: 0 }}>Benefits and deductions</h3>
+          <div className="table-wrap">
+            <table className="t">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th className="r">Deducted from wages</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.name}</td>
+                    <td className="r">{money(r.deductions)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>Total</td>
+                  <td className="r">{money(tot('deductions'))}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p className="muted small" style={{ padding: '10px 14px', margin: 0 }}>
+            Taxes owed to tax agencies (withheld plus employer taxes): <strong>{money(round2(tot('withholding') + tot('employerTax')))}</strong>. The unpaid balance is in the Payroll Liabilities account on your balance sheet.
+          </p>
+        </>
+      );
+      csv = [['Employee', 'Gross', 'Withheld', 'Deductions', 'Employer taxes', 'Net', 'Total cost'], ...rows.map((r) => [r.name, r.gross, r.withholding, r.deductions, r.employerTax, r.net, r.cost])];
+      break;
+    }
+    case 'contractors-1099': {
+      const rows = contractorPayments(d, from, to);
+      body = !rows.length ? (
+        <Empty title="No contractors yet">Mark a vendor as an “Independent contractor (1099)” in Purchases → Vendors.</Empty>
+      ) : (
+        <div className="table-wrap">
+          <table className="t">
+            <thead>
+              <tr>
+                <th>Contractor</th>
+                <th className="hide-sm">Address</th>
+                <th className="r">Paid in period</th>
+                <th>1099-NEC</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td>
-                    {r.id === '__untagged' ? <span className="muted">{r.name}</span> : <Link to={`/accounting/transactions?tag=${r.id}`}>{r.group ? `${r.group}: ` : ''}{r.name}</Link>}
+                    <Link to={`/purchases/vendors/${r.id}`}>{r.name}</Link>
                   </td>
-                  <td className="r">{money(r.income)}</td>
-                  <td className="r">{money(r.expense)}</td>
-                  <td className="r strong">{money(r.profit)}</td>
+                  <td className="muted small hide-sm">{formatAddress(r.address).join(', ') || 'Missing — add it to the vendor'}</td>
+                  <td className="r strong">{money(r.total)}</td>
+                  <td>{r.total >= 600 ? <Badge tone="warn">Likely required</Badge> : <span className="muted small">Under $600</span>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="muted small" style={{ padding: "10px 14px", margin: 0 }}>A transaction with several tags counts fully under each of them, so tag rows can add up to more than your total profit.</p>
+          <p className="muted small" style={{ padding: '10px 14px', margin: 0 }}>
+            US businesses generally file a 1099-NEC for each contractor paid $600 or more in a calendar year. Card and payment-app payments are reported by the processor instead (that's Form 1099-K). Check the current rules with your accountant.
+          </p>
         </div>
       );
-      csv = [['Tag', 'Group', 'Income', 'Expenses', 'Net profit'], ...rows.map((r) => [r.name, r.group || '', r.income, r.expense, r.profit])];
+      csv = [['Contractor', 'Address', 'Paid'], ...rows.map((r) => [r.name, formatAddress(r.address).join(', '), r.total])];
+      break;
+    }
+    case 'customer-credits': {
+      single = true;
+      subtitle = asOfLabel;
+      const rows = customerCredits(d, to);
+      body = !rows.length ? (
+        <Empty title="No customer credits">Credits appear when a customer pays more than an invoice total.</Empty>
+      ) : (
+        <div className="table-wrap">
+          <table className="t">
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>From invoices</th>
+                <th className="r">Credit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    <Link to={`/sales/customers/${r.id}`}>{r.name}</Link>
+                  </td>
+                  <td className="muted">{r.invoices.join(', ')}</td>
+                  <td className="r strong">{money(r.credit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      csv = [['Customer', 'Invoices', 'Credit'], ...rows.map((r) => [r.name, r.invoices.join(' '), r.credit])];
       break;
     }
     case 'income-by-customer':
