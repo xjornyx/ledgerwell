@@ -71,3 +71,22 @@ describe('payment links', () => {
     expect(invoicePayLink({ ...s, paymentLink: 'https://p.example', paymentsEnabled: true }, 10, '1')).toBe('https://p.example');
   });
 });
+
+describe('split transactions', () => {
+  it('posts each split to its own category, keeps the books balanced, and counts split tax', () => {
+    const d = emptyBusiness();
+    d.accounts.push({ id: 'tx', name: 'Tax', type: 'liability', subtype: 'Sales Taxes' }, { id: 'sup', name: 'Supplies', type: 'expense', subtype: 'Operating Expense' }, { id: 'meal', name: 'Meals', type: 'expense', subtype: 'Operating Expense' });
+    d.taxes.push({ id: 't', name: 'Tax', abbreviation: 'T', rate: 10, recoverable: true, accountId: 'tx' });
+    d.transactions.push({
+      id: 's', date: '2026-03-01', description: 'Walmart', accountId: 'acc_checking', amount: -150, reviewed: true,
+      splits: [{ id: 'a', categoryId: 'sup', amount: 110, taxIds: ['t'] }, { id: 'b', categoryId: 'meal', amount: 40 }],
+    });
+    const ps = postings(d).filter((p) => p.sourceId === 's');
+    expect(round2(ps.reduce((s, p) => s + p.amount, 0))).toBe(0);
+    const by = (id: string) => round2(ps.filter((p) => p.accountId === id).reduce((s, p) => s + p.amount, 0));
+    expect(by('acc_checking')).toBe(-150);
+    expect(by('sup')).toBe(100);
+    expect(by('tx')).toBe(10);
+    expect(by('meal')).toBe(40);
+  });
+});

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
 import { parseOFX } from '../lib/ofx';
-import type { BizData, JournalEntry, JournalLine, Rule, RuleOp, Transaction } from '../lib/types';
+import type { BizData, JournalEntry, JournalLine, Rule, RuleOp, Transaction, TransactionSplit } from '../lib/types';
+import { AttachmentsField } from '../components/DocExtras';
 import { applyRules } from '../lib/rules';
 import { postings, rawBalance, displayBalance } from '../lib/ledger';
 import { download, fmtDate, money, parseCSV, round2, toCSV, today, uid } from '../lib/utils';
@@ -27,15 +28,15 @@ function buildRows(d: BizData): Row[] {
   const rows: Row[] = [];
   const acc = (id?: string) => d.accounts.find((a) => a.id === id)?.name ?? '';
   for (const t of d.transactions)
-    rows.push({ key: 't' + t.id, kind: 'tx', id: t.id, date: t.date, description: t.description, accountId: t.accountId, amount: t.amount, category: t.categoryId ? acc(t.categoryId) : '', tx: t, reviewed: t.reviewed, tagIds: t.tagIds });
+    rows.push({ key: 't' + t.id, kind: 'tx', id: t.id, date: t.date, description: t.description, accountId: t.accountId, amount: t.amount, category: t.splits && t.splits.length > 1 ? `Split (${t.splits.length} categories)` : t.categoryId ? acc(t.categoryId) : '', tx: t, reviewed: t.reviewed, tagIds: t.tagIds });
   for (const i of d.invoices) {
     if (i.status === 'void' || i.status === 'draft') continue;
     for (const p of i.payments)
-      rows.push({ key: 'ip' + p.id, kind: 'invoicePayment', id: i.id, date: p.date, description: `Invoice payment ${i.number} – ${d.customers.find((c) => c.id === i.customerId)?.name ?? ''}`, accountId: p.accountId, amount: p.amount, category: 'Accounts Receivable', link: `/sales/invoices/${i.id}`, reviewed: true, tagIds: i.tagIds });
+      rows.push({ key: 'ip' + p.id, kind: 'invoicePayment', id: i.id, date: p.date, description: `Invoice payment ${i.number} – ${d.customers.find((c) => c.id === i.customerId)?.name ?? ''}`, accountId: p.accountId, amount: p.amount, category: `Invoice #${i.number} | Payment from ${d.customers.find((c) => c.id === i.customerId)?.name ?? ''}`, link: `/sales/invoices/${i.id}`, reviewed: true, tagIds: i.tagIds });
   }
   for (const b of d.bills)
     for (const p of b.payments)
-      rows.push({ key: 'bp' + p.id, kind: 'billPayment', id: b.id, date: p.date, description: `Bill payment ${b.number} – ${d.vendors.find((v) => v.id === b.vendorId)?.name ?? ''}`, accountId: p.accountId, amount: -p.amount, category: 'Accounts Payable', link: `/purchases/bills/${b.id}`, reviewed: true, tagIds: b.tagIds });
+      rows.push({ key: 'bp' + p.id, kind: 'billPayment', id: b.id, date: p.date, description: `Bill payment ${b.number} – ${d.vendors.find((v) => v.id === b.vendorId)?.name ?? ''}`, accountId: p.accountId, amount: -p.amount, category: `Bill #${b.number} | Payment to ${d.vendors.find((v) => v.id === b.vendorId)?.name ?? ''}`, link: `/purchases/bills/${b.id}`, reviewed: true, tagIds: b.tagIds });
   for (const j of d.journals) {
     const total = round2(j.lines.reduce((s, l) => s + (l.debit || 0), 0));
     rows.push({ key: 'j' + j.id, kind: 'journal', id: j.id, date: j.date, description: j.description, amount: total, category: 'Journal entry', reviewed: true, tagIds: j.tagIds });
@@ -51,7 +52,7 @@ export function Transactions() {
   const d = useBiz();
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
-  const { mutate, upsert } = useStore();
+  const { mutate, upsert, remove } = useStore();
   const focus = sp.get('focus');
   const [account, setAccount] = useState(sp.get('account') || '');
   const [type, setType] = useState<'' | 'in' | 'out'>('');
@@ -86,7 +87,7 @@ export function Transactions() {
         (!account || r.accountId === account || (r.kind === 'journal' && d.journals.find((j) => j.id === r.id)?.lines.some((l) => l.accountId === account))) &&
         (!type || (type === 'in' ? r.amount > 0 : r.amount < 0)) &&
         (!reviewed || (reviewed === 'yes' ? r.reviewed : !r.reviewed)) &&
-        (!category || (category === '__uncat' ? r.kind === 'tx' && !r.tx?.categoryId : r.tx?.categoryId === category)) &&
+        (!category || (category === '__uncat' ? r.kind === 'tx' && !r.tx?.categoryId && !(r.tx?.splits && r.tx.splits.length > 1) : r.tx?.categoryId === category)) &&
         (!tag || r.tagIds?.includes(tag)) &&
         (!from || r.date >= from) &&
         (!to || r.date <= to) &&
@@ -158,8 +159,9 @@ export function Transactions() {
             <Menu
               label="Add transaction ▾"
               items={[
-                { label: 'Add income (deposit)', onClick: () => setEditTx(newTx('in')) },
-                { label: 'Add expense (withdrawal)', onClick: () => setEditTx(newTx('out')) },
+                { label: 'Add deposit', onClick: () => setEditTx(newTx('in')) },
+                { label: 'Add withdrawal', onClick: () => setEditTx(newTx('out')) },
+                { label: 'Scan receipt', onClick: () => nav('/purchases/receipts') },
                 { label: 'Add journal entry', onClick: () => setEditJ({ id: uid(), date: today(), description: '', lines: [blankLine(), blankLine()] }) },
               ]}
             />
@@ -209,7 +211,7 @@ export function Transactions() {
             {selected.size > 0 && (
               <>
                 <div style={{ minWidth: 190 }}>
-                  <AccountSelect d={d} value="" onChange={(id) => id && bulk((t) => ((t.categoryId = id), (t.reviewed = true)))} placeholder="Categorize as…" />
+                  <AccountSelect d={d} value="" onChange={(id) => id && bulk((t) => ((t.categoryId = id), (t.splits = undefined), (t.reviewed = true)))} placeholder="Categorize as…" />
                 </div>
                 {d.tags.length > 0 && (
                   <select style={{ width: 'auto' }} value="" aria-label="Add tag" onChange={(e) => e.target.value && bulk((t) => (t.tagIds = [...new Set([...(t.tagIds || []), e.target.value])]))}>
@@ -379,7 +381,11 @@ export function Transactions() {
                     </td>
                     <td className="hide-sm">{d.accounts.find((a) => a.id === r.accountId)?.name || '—'}</td>
                     <td className="hide-sm" onClick={(e) => r.kind === 'tx' && e.stopPropagation()}>
-                      {r.kind === 'tx' && r.tx ? (
+                      {r.kind === 'tx' && r.tx && r.tx.splits && r.tx.splits.length > 1 ? (
+                        <button className="linkbtn" onClick={() => openRow(r)}>
+                          {r.category}
+                        </button>
+                      ) : r.kind === 'tx' && r.tx ? (
                         <AccountSelect
                           d={d}
                           value={r.tx.categoryId}
@@ -401,7 +407,21 @@ export function Transactions() {
                         </button>
                       ) : (
                         <span className="review on" aria-label="Reviewed">✓</span>
-                      )}
+                      )}{' '}
+                      <Menu
+                        label="▾"
+                        items={
+                          r.kind === 'tx' && r.tx
+                            ? [
+                                { label: 'Edit', onClick: () => openRow(r) },
+                                { label: 'Split transaction', onClick: () => setEditTx({ ...r.tx!, splits: r.tx!.splits?.length ? r.tx!.splits : [{ id: uid(), categoryId: r.tx!.categoryId, amount: Math.abs(r.tx!.amount), taxIds: r.tx!.taxIds }, { id: uid(), amount: 0 }] }) },
+                                { label: 'Duplicate', onClick: () => setEditTx({ ...structuredClone(r.tx!), id: uid(), reviewed: true, importedFrom: undefined }) },
+                                { label: r.reviewed ? 'Mark as unreviewed' : 'Mark as reviewed', onClick: () => upsert('transactions', { ...r.tx!, reviewed: !r.reviewed }) },
+                                { label: 'Delete', danger: true, onClick: () => confirmAction('Delete this transaction?') && remove('transactions', r.id) },
+                              ]
+                            : [{ label: r.kind === 'journal' ? 'Edit journal entry' : 'View', onClick: () => openRow(r) }]
+                        }
+                      />
                     </td>
                   </tr>
                 ))}
@@ -583,18 +603,44 @@ function TransactionForm({ initial, onClose, defaultDir }: { initial: Transactio
   const [t, setT] = useState<Transaction>(initial);
   const [dir, setDir] = useState<'in' | 'out'>(initial.amount < 0 ? 'out' : initial.amount > 0 ? 'in' : defaultDir);
   const [amt, setAmt] = useState(Math.abs(initial.amount) || 0);
+  const [showTax, setShowTax] = useState(!!initial.taxIds?.length);
+  const [showContact, setShowContact] = useState(!!(initial.customerId || initial.vendorId));
   const set = (p: Partial<Transaction>) => setT((x) => ({ ...x, ...p }));
+  const splits = t.splits && t.splits.length ? t.splits : undefined;
+  const splitTotal = round2((splits || []).reduce((s, x) => s + (Number(x.amount) || 0), 0));
+  const setSplit = (i: number, p: Partial<TransactionSplit>) => set({ splits: splits!.map((x, k) => (k === i ? { ...x, ...p } : x)) });
   const save = () => {
     if (!t.accountId) return toast('Choose an account');
-    if (!(amt > 0)) return toast('Enter an amount');
-    upsert('transactions', { ...t, amount: round2(dir === 'in' ? amt : -amt), reviewed: true });
+    let out: Transaction;
+    if (splits) {
+      const lines = splits.filter((x) => x.amount || x.categoryId);
+      if (lines.length < 2) return toast('A split needs at least two lines — or remove the split');
+      if (lines.some((x) => !(x.amount > 0))) return toast('Every split line needs an amount');
+      out = { ...t, splits: lines.map((x) => ({ ...x, amount: round2(x.amount) })), categoryId: undefined, taxIds: undefined, amount: round2(dir === 'in' ? splitTotal : -splitTotal) };
+    } else {
+      if (!(amt > 0)) return toast('Enter an amount');
+      out = { ...t, splits: undefined, taxIds: showTax ? t.taxIds : undefined, amount: round2(dir === 'in' ? amt : -amt) };
+    }
+    if (!showContact) out = { ...out, customerId: undefined, vendorId: undefined };
+    upsert('transactions', { ...out, reviewed: true });
     toast('Transaction saved');
     onClose();
   };
   const isTransfer = !!d.accounts.find((a) => a.id === t.categoryId)?.isPayment;
+  const taxPicker = (value: string[] | undefined, onChange: (v: string[]) => void) => (
+    <div className="row wrap">
+      {d.taxes.map((x) => (
+        <label key={x.id} className="check">
+          <input type="checkbox" checked={!!value?.includes(x.id)} onChange={(e) => onChange(e.target.checked ? [...(value || []), x.id] : (value || []).filter((y) => y !== x.id))} />
+          {x.abbreviation} {x.rate}%
+        </label>
+      ))}
+    </div>
+  );
+  const catPlaceholder = dir === 'in' ? 'Uncategorized Income' : 'Uncategorized Expense';
   return (
     <Modal
-      title={isNew ? (dir === 'in' ? 'Add income' : 'Add expense') : 'Edit transaction'}
+      title={isNew ? 'Add transaction' : 'Edit transaction'}
       onClose={onClose}
       wide
       footer={
@@ -626,64 +672,146 @@ function TransactionForm({ initial, onClose, defaultDir }: { initial: Transactio
           <input type="date" value={t.date} onChange={(e) => set({ date: e.target.value })} />
         </Field>
         <Field label="Description">
-          <input value={t.description} onChange={(e) => set({ description: e.target.value })} />
+          <input value={t.description} placeholder="Write a description" onChange={(e) => set({ description: e.target.value })} />
         </Field>
         <Field label="Account">
           <PaymentAccountSelect d={d} value={t.accountId} onChange={(accountId) => set({ accountId })} />
         </Field>
         <Field label="Type">
           <select value={dir} onChange={(e) => setDir(e.target.value as 'in' | 'out')}>
-            <option value="in">Deposit (money in)</option>
-            <option value="out">Withdrawal (money out)</option>
+            <option value="in">Deposit</option>
+            <option value="out">Withdrawal</option>
           </select>
         </Field>
-        <Field label="Amount">
-          <input type="number" step="0.01" inputMode="decimal" min="0" value={amt} onChange={(e) => setAmt(Number(e.target.value))} />
+        <Field label={`Amount (${d.settings.currency})`}>
+          {splits ? (
+            <input value={money(splitTotal)} readOnly aria-readonly title="The total of the split lines" />
+          ) : (
+            <input type="number" step="0.01" inputMode="decimal" min="0" value={amt} onChange={(e) => setAmt(Number(e.target.value))} />
+          )}
         </Field>
-        <Field label="Category" hint={isTransfer ? 'Transfer between your own accounts' : 'Pick another payment account to record a transfer'}>
-          <AccountSelect d={d} value={t.categoryId} allowEmpty placeholder={dir === 'in' ? 'Uncategorized Income' : 'Uncategorized Expense'} filter={(a) => a.id !== t.accountId} onChange={(c) => set({ categoryId: c || undefined })} />
-        </Field>
-        {dir === 'in' ? (
-          <Field label="Customer">
-            <select value={t.customerId || ''} onChange={(e) => set({ customerId: e.target.value || undefined, vendorId: undefined })}>
-              <option value="">—</option>
-              {d.customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+        {!splits ? (
+          <Field label="Category" hint={isTransfer ? 'Transfer between your own accounts' : undefined}>
+            <AccountSelect d={d} value={t.categoryId} allowEmpty placeholder={catPlaceholder} filter={(a) => a.id !== t.accountId} onChange={(c) => set({ categoryId: c || undefined })} />
           </Field>
         ) : (
-          <Field label="Vendor">
-            <select value={t.vendorId || ''} onChange={(e) => set({ vendorId: e.target.value || undefined, customerId: undefined })}>
-              <option value="">—</option>
-              {d.vendors.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+          <div />
+        )}
+        {!splits && (
+          <div className="full row wrap small" style={{ gap: 6 }}>
+            {d.taxes.length > 0 && !isTransfer && (
+              <button type="button" className="linkbtn" onClick={() => setShowTax((v) => !v)}>
+                {showTax ? 'Remove sales tax' : 'Include sales tax'}
+              </button>
+            )}
+            {d.taxes.length > 0 && !isTransfer && <span className="muted">·</span>}
+            <button type="button" className="linkbtn" onClick={() => setShowContact((v) => !v)}>
+              {showContact ? `Remove ${dir === 'in' ? 'customer' : 'vendor'}` : `Add ${dir === 'in' ? 'customer' : 'vendor'}`}
+            </button>
+          </div>
+        )}
+        {!splits && showTax && (
+          <Field label="Sales tax (included in the amount)" className="full">
+            {taxPicker(t.taxIds, (taxIds) => set({ taxIds }))}
           </Field>
         )}
-        {d.taxes.length > 0 && !isTransfer && (
-          <Field label="Sales tax (included in amount)">
-            <div className="row wrap">
-              {d.taxes.map((x) => (
-                <label key={x.id} className="check">
-                  <input type="checkbox" checked={!!t.taxIds?.includes(x.id)} onChange={(e) => set({ taxIds: e.target.checked ? [...(t.taxIds || []), x.id] : (t.taxIds || []).filter((y) => y !== x.id) })} />
-                  {x.abbreviation} {x.rate}%
-                </label>
-              ))}
+        {showContact &&
+          (dir === 'in' ? (
+            <Field label="Customer">
+              <select value={t.customerId || ''} onChange={(e) => set({ customerId: e.target.value || undefined, vendorId: undefined })}>
+                <option value="">Choose a customer</option>
+                {d.customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <Field label="Vendor">
+              <select value={t.vendorId || ''} onChange={(e) => set({ vendorId: e.target.value || undefined, customerId: undefined })}>
+                <option value="">Choose a vendor</option>
+                {d.vendors.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ))}
+        <div className="full">
+          {splits ? (
+            <div className="card" style={{ boxShadow: 'none' }}>
+              <div className="card-head">
+                <h3>Split transaction</h3>
+                <button type="button" className="btn sm" onClick={() => set({ splits: undefined, categoryId: splits[0]?.categoryId })}>
+                  Remove split
+                </button>
+              </div>
+              <div className="table-wrap">
+                <table className="t">
+                  <thead>
+                    <tr>
+                      <th>Category</th>
+                      <th>Description</th>
+                      {d.taxes.length > 0 && <th>Sales tax</th>}
+                      <th className="r">Amount</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {splits.map((x, i) => (
+                      <tr key={x.id}>
+                        <td style={{ minWidth: 170 }}>
+                          <AccountSelect d={d} value={x.categoryId} allowEmpty placeholder={catPlaceholder} filter={(a) => a.id !== t.accountId && !a.isPayment} onChange={(c) => setSplit(i, { categoryId: c || undefined })} />
+                        </td>
+                        <td>
+                          <input aria-label="Split description" value={x.description || ''} onChange={(e) => setSplit(i, { description: e.target.value })} />
+                        </td>
+                        {d.taxes.length > 0 && <td>{taxPicker(x.taxIds, (taxIds) => setSplit(i, { taxIds }))}</td>}
+                        <td style={{ width: 120 }}>
+                          <input aria-label="Split amount" type="number" step="0.01" min="0" value={x.amount} onChange={(e) => setSplit(i, { amount: Number(e.target.value) })} />
+                        </td>
+                        <td style={{ width: 40 }}>
+                          <button type="button" className="btn ghost icon" aria-label="Remove line" disabled={splits.length <= 2} onClick={() => set({ splits: splits.filter((_, k) => k !== i) })}>
+                            🗑
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colSpan={d.taxes.length > 0 ? 3 : 2}>
+                        <button type="button" className="linkbtn" onClick={() => set({ splits: [...splits, { id: uid(), amount: 0 }] })}>
+                          ⊕ Add a line
+                        </button>
+                      </td>
+                      <td className="r strong">{money(splitTotal)}</td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
             </div>
-          </Field>
-        )}
+          ) : (
+            !isTransfer && (
+              <button type="button" className="btn sm" onClick={() => set({ splits: [{ id: uid(), categoryId: t.categoryId, amount: amt, taxIds: showTax ? t.taxIds : undefined }, { id: uid(), amount: 0 }] })}>
+                Split transaction
+              </button>
+            )
+          )}
+        </div>
         <Field label="Tags" className="full">
           <TagPicker d={d} value={t.tagIds} onChange={(tagIds) => set({ tagIds })} />
         </Field>
         <Field label="Notes" className="full">
-          <textarea value={t.notes || ''} onChange={(e) => set({ notes: e.target.value })} />
+          <textarea value={t.notes || ''} placeholder="Write a note here…" onChange={(e) => set({ notes: e.target.value })} />
         </Field>
+        <div className="full">
+          <div className="strong small mb-s">Receipt</div>
+          <AttachmentsField value={t.attachments} onChange={(attachments) => set({ attachments })} />
+        </div>
       </div>
     </Modal>
   );

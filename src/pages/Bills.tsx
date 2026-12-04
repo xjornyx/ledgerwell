@@ -7,6 +7,7 @@ import { addDays, download, fmtDate, lineAmount, money, round2, toCSV, today, ui
 import { Badge, Empty, Field, Menu, PageHeader, SearchInput, TagPicker, Tabs, confirmAction, statusTone, toast } from '../components/ui';
 import { LineItemsEditor, TotalsBlock, newLine } from '../components/LineItems';
 import { PaymentModal } from '../components/PaymentModal';
+import { AttachmentList, AttachmentsField } from '../components/DocExtras';
 import { ContactForm } from './Contacts';
 
 export function BillList() {
@@ -213,13 +214,17 @@ export function BillEditor() {
           </Field>
         </div>
         <div className="hr" />
-        <LineItemsEditor d={d} items={b.items} onChange={(items) => set({ items })} mode="buy" />
+        <LineItemsEditor d={d} items={b.items} onChange={(items) => set({ items })} mode="buy" paid={round2(b.payments.reduce((x, p) => x + p.amount, 0))} />
         <Field label="Notes">
           <textarea value={b.notes || ''} onChange={(e) => set({ notes: e.target.value })} />
         </Field>
         <Field label="Tags">
           <TagPicker d={d} value={b.tagIds} onChange={(tagIds) => set({ tagIds })} />
         </Field>
+        <div>
+          <div className="strong small mb-s">Attachments</div>
+          <AttachmentsField value={b.attachments} onChange={(attachments) => set({ attachments })} />
+        </div>
       </div>
       {showVendor && <ContactForm kind="vendors" onClose={() => setShowVendor(false)} onSaved={(v) => set({ vendorId: v.id })} />}
     </div>
@@ -332,6 +337,11 @@ export function BillView() {
           <TotalsBlock d={d} items={b.items} payments={b.payments} />
         </div>
         {b.notes && <div className="card-pad muted">{b.notes}</div>}
+        {b.attachments?.length ? (
+          <div className="card-pad">
+            <AttachmentList files={b.attachments} />
+          </div>
+        ) : null}
       </div>
       <div className="card mt">
         <div className="card-head">

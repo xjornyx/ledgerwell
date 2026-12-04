@@ -14,6 +14,7 @@ export function LineItemsEditor({
   mode,
   discount,
   onDiscount,
+  paid,
 }: {
   d: BizData;
   items: LineItem[];
@@ -21,6 +22,8 @@ export function LineItemsEditor({
   mode: 'sell' | 'buy';
   discount?: number;
   onDiscount?: (n: number) => void;
+  /** Amount already paid; shows "Total paid" and "Amount due" lines. */
+  paid?: number;
 }) {
   const products = d.products.filter((p) => !p.archived && (mode === 'sell' ? p.sell : p.buy));
   const taxes = d.taxes.filter((t) => !t.archived);
@@ -134,6 +137,18 @@ export function LineItemsEditor({
           <span>Total</span>
           <span>{money(totals.total)}</span>
         </div>
+        {paid !== undefined && (
+          <>
+            <div className="row">
+              <span>Total paid</span>
+              <span>{money(paid)}</span>
+            </div>
+            <div className="row strong">
+              <span>Amount due</span>
+              <span>{money(totals.total - paid)}</span>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

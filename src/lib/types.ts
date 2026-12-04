@@ -215,6 +215,7 @@ export interface Bill {
   notes?: string;
   payments: Payment[];
   tagIds?: string[];
+  attachments?: Attachment[];
   createdAt: string;
 }
 
@@ -236,6 +237,17 @@ export interface Transaction {
   importedFrom?: string;
   tagIds?: string[];
   ruleId?: string;
+  /** Split across several categories. Amounts are positive and add up to |amount|. */
+  splits?: TransactionSplit[];
+  /** Photo or PDF of the receipt. */
+  attachments?: Attachment[];
+}
+export interface TransactionSplit {
+  id: string;
+  categoryId?: string;
+  amount: number;
+  taxIds?: string[];
+  description?: string;
 }
 
 export interface JournalLine {

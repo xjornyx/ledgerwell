@@ -195,6 +195,15 @@ export function postings(d: BizData): Posting[] {
   return out;
 }
 
+/** The categorized parts of a bank transaction: one per split, or the whole amount. Amounts are signed like the transaction. */
+export function txParts(tx: Transaction): { categoryId?: string; taxIds?: string[]; amount: number; description?: string }[] {
+  if (tx.splits && tx.splits.length > 1) {
+    const sign = tx.amount < 0 ? -1 : 1;
+    return tx.splits.map((s) => ({ categoryId: s.categoryId, taxIds: s.taxIds, amount: round2(sign * s.amount), description: s.description }));
+  }
+  return [{ categoryId: tx.categoryId, taxIds: tx.taxIds, amount: tx.amount }];
+}
+
 function transactionPostings(
   d: BizData,
   tx: Transaction,
@@ -205,22 +214,29 @@ function transactionPostings(
   const contactId = tx.customerId || tx.vendorId;
   const base = { date: tx.date, source: 'transaction' as const, sourceId: tx.id, description: tx.description, contactId };
   res.push({ ...base, accountId: tx.accountId, amount: tx.amount });
-  let cat = tx.categoryId && accById.has(tx.categoryId) ? tx.categoryId : undefined;
-  if (!cat) cat = sysAccount(d, tx.amount >= 0 ? 'uncatIncome' : 'uncatExpense');
-  const taxes = (tx.taxIds || []).map((t) => taxById.get(t)).filter((t): t is SalesTax => !!t);
-  const totalRate = taxes.reduce((s, t) => s + t.rate, 0);
-  let remaining = -tx.amount;
-  if (taxes.length && totalRate > 0) {
-    for (const t of taxes) {
-      const share = round2((-tx.amount * t.rate) / (100 + totalRate));
-      // deposits: tax collected (liability credit). withdrawals: only recoverable taxes are claimed.
-      if (tx.amount >= 0 || t.recoverable) {
-        res.push({ ...base, accountId: t.accountId, amount: share, description: `${tx.description} – ${t.abbreviation}` });
-        remaining = round2(remaining - share);
+  const parts = txParts(tx);
+  // keep the books balanced even if split amounts were saved slightly off
+  const drift = round2(tx.amount - parts.reduce((s, p) => s + p.amount, 0));
+  if (drift) parts[parts.length - 1].amount = round2(parts[parts.length - 1].amount + drift);
+  for (const part of parts) {
+    const desc = part.description ? `${tx.description} – ${part.description}` : tx.description;
+    let cat = part.categoryId && accById.has(part.categoryId) ? part.categoryId : undefined;
+    if (!cat) cat = sysAccount(d, part.amount >= 0 ? 'uncatIncome' : 'uncatExpense');
+    const taxes = (part.taxIds || []).map((t) => taxById.get(t)).filter((t): t is SalesTax => !!t);
+    const totalRate = taxes.reduce((s, t) => s + t.rate, 0);
+    let remaining = -part.amount;
+    if (taxes.length && totalRate > 0) {
+      for (const t of taxes) {
+        const share = round2((-part.amount * t.rate) / (100 + totalRate));
+        // deposits: tax collected (liability credit). withdrawals: only recoverable taxes are claimed.
+        if (part.amount >= 0 || t.recoverable) {
+          res.push({ ...base, accountId: t.accountId, amount: share, description: `${desc} – ${t.abbreviation}` });
+          remaining = round2(remaining - share);
+        }
       }
     }
+    res.push({ ...base, description: desc, accountId: cat, amount: remaining });
   }
-  res.push({ ...base, accountId: cat, amount: remaining });
   return res;
 }
 
@@ -405,7 +421,8 @@ export function salesTaxReport(d: BizData, from: string, to: string) {
           paidOnPurchases += (lineAmount(li) * tax.rate) / 100;
         }
     }
-    for (const tx of d.transactions) {
+    for (const tx0 of d.transactions.flatMap((t) => txParts(t).map((p) => ({ ...p, date: t.date })))) {
+      const tx = tx0;
       if (tx.date < from || tx.date > to || !tx.taxIds?.includes(tax.id)) continue;
       const totalRate = (tx.taxIds || []).reduce((s, id) => s + (d.taxes.find((t) => t.id === id)?.rate || 0), 0);
       const share = (Math.abs(tx.amount) * tax.rate) / (100 + totalRate);
