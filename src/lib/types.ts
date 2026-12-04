@@ -1,0 +1,320 @@
+export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+
+export type SystemAccount =
+  | 'ar'
+  | 'ap'
+  | 'retained'
+  | 'uncatIncome'
+  | 'uncatExpense'
+  | 'wages'
+  | 'payrollTax'
+  | 'payrollLiab'
+  | 'ownerEquity';
+
+export interface Account {
+  id: string;
+  name: string;
+  type: AccountType;
+  subtype: string;
+  code?: string;
+  description?: string;
+  /** Payment account: can hold transactions, receive payments, be reconciled. */
+  isPayment?: boolean;
+  system?: SystemAccount;
+  archived?: boolean;
+  openingBalance?: number;
+  openingDate?: string;
+}
+
+export interface SalesTax {
+  id: string;
+  name: string;
+  abbreviation: string;
+  rate: number; // percent
+  taxNumber?: string;
+  recoverable: boolean;
+  accountId: string;
+  archived?: boolean;
+}
+
+export interface Address {
+  line1?: string;
+  line2?: string;
+  city?: string;
+  region?: string;
+  postal?: string;
+  country?: string;
+}
+
+export interface Contact {
+  id: string;
+  name: string;
+  contactName?: string;
+  email?: string;
+  phone?: string;
+  website?: string;
+  address?: Address;
+  notes?: string;
+  accountNumber?: string;
+  archived?: boolean;
+}
+
+export type Customer = Contact;
+export type Vendor = Contact;
+
+export interface Product {
+  id: string;
+  name: string;
+  description?: string;
+  price: number;
+  sell: boolean;
+  buy: boolean;
+  incomeAccountId?: string;
+  expenseAccountId?: string;
+  taxIds: string[];
+  archived?: boolean;
+}
+
+export interface LineItem {
+  id: string;
+  productId?: string;
+  description: string;
+  qty: number;
+  price: number;
+  accountId: string;
+  taxIds: string[];
+}
+
+export interface Payment {
+  id: string;
+  date: string;
+  amount: number;
+  accountId: string;
+  method: string;
+  memo?: string;
+}
+
+export type InvoiceStatus = 'draft' | 'unsent' | 'sent' | 'void';
+
+export interface Invoice {
+  id: string;
+  number: string;
+  customerId: string;
+  date: string;
+  dueDate: string;
+  poNumber?: string;
+  title?: string;
+  summary?: string;
+  items: LineItem[];
+  discount?: number; // flat amount
+  notes?: string;
+  footer?: string;
+  status: InvoiceStatus;
+  payments: Payment[];
+  sentAt?: string;
+  viewedAt?: string;
+  recurringId?: string;
+  estimateId?: string;
+  createdAt: string;
+}
+
+export type EstimateStatus = 'draft' | 'saved' | 'sent' | 'accepted' | 'declined' | 'converted';
+
+export interface Estimate {
+  id: string;
+  number: string;
+  customerId: string;
+  date: string;
+  expiryDate: string;
+  poNumber?: string;
+  title?: string;
+  summary?: string;
+  items: LineItem[];
+  discount?: number;
+  notes?: string;
+  footer?: string;
+  status: EstimateStatus;
+  invoiceId?: string;
+  createdAt: string;
+}
+
+export type Frequency = 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'yearly';
+
+export interface RecurringInvoice {
+  id: string;
+  customerId: string;
+  items: LineItem[];
+  title?: string;
+  notes?: string;
+  footer?: string;
+  frequency: Frequency;
+  startDate: string;
+  endDate?: string;
+  nextDate: string;
+  termsDays: number;
+  autoSend: boolean;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface Bill {
+  id: string;
+  number: string;
+  vendorId: string;
+  date: string;
+  dueDate: string;
+  poNumber?: string;
+  items: LineItem[];
+  notes?: string;
+  payments: Payment[];
+  createdAt: string;
+}
+
+export interface Transaction {
+  id: string;
+  date: string;
+  description: string;
+  accountId: string; // payment account
+  /** positive = deposit (money in), negative = withdrawal (money out) */
+  amount: number;
+  /** category account; undefined -> uncategorized. A payment account here means transfer. */
+  categoryId?: string;
+  taxIds?: string[];
+  customerId?: string;
+  vendorId?: string;
+  notes?: string;
+  reviewed: boolean;
+  receiptId?: string;
+  importedFrom?: string;
+}
+
+export interface JournalLine {
+  id: string;
+  accountId: string;
+  debit: number;
+  credit: number;
+  description?: string;
+}
+
+export interface JournalEntry {
+  id: string;
+  date: string;
+  description: string;
+  lines: JournalLine[];
+  notes?: string;
+}
+
+export interface Receipt {
+  id: string;
+  date: string;
+  merchant: string;
+  amount: number;
+  accountId: string;
+  categoryId?: string;
+  taxIds?: string[];
+  imageDataUrl?: string;
+  notes?: string;
+  transactionId?: string;
+  createdAt: string;
+}
+
+export interface Employee {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email?: string;
+  phone?: string;
+  address?: Address;
+  title?: string;
+  payType: 'hourly' | 'salary';
+  /** hourly rate, or annual salary */
+  rate: number;
+  payFrequency: 'weekly' | 'biweekly' | 'semimonthly' | 'monthly';
+  withholdingRate: number; // percent of gross withheld (employee taxes)
+  employerTaxRate: number; // percent of gross employer contribution
+  deductions: number; // fixed per-pay deduction
+  hireDate?: string;
+  active: boolean;
+}
+
+export interface PayrollLine {
+  employeeId: string;
+  hours: number;
+  gross: number;
+  withholding: number;
+  deductions: number;
+  employerTax: number;
+  net: number;
+}
+
+export interface PayrollRun {
+  id: string;
+  payDate: string;
+  periodStart: string;
+  periodEnd: string;
+  accountId: string;
+  lines: PayrollLine[];
+  createdAt: string;
+}
+
+export interface Reconciliation {
+  id: string;
+  accountId: string;
+  statementDate: string;
+  statementBalance: number;
+  clearedIds: string[];
+  completed: boolean;
+  completedAt?: string;
+}
+
+export interface BusinessSettings {
+  name: string;
+  type: string;
+  address: Address;
+  phone?: string;
+  email?: string;
+  website?: string;
+  currency: string;
+  fiscalYearStartMonth: number; // 1-12
+  invoicePrefix: string;
+  nextInvoiceNumber: number;
+  estimatePrefix: string;
+  nextEstimateNumber: number;
+  defaultTermsDays: number;
+  defaultEstimateDays: number;
+  invoiceTitle: string;
+  invoiceNotes: string;
+  invoiceFooter: string;
+  estimateTitle: string;
+  accentColor: string;
+  template: 'contemporary' | 'classic' | 'modern';
+  logoDataUrl?: string;
+  showItemDescription: boolean;
+  lateReminders: boolean;
+}
+
+export interface BizData {
+  id: string;
+  settings: BusinessSettings;
+  accounts: Account[];
+  taxes: SalesTax[];
+  customers: Customer[];
+  vendors: Vendor[];
+  products: Product[];
+  invoices: Invoice[];
+  estimates: Estimate[];
+  recurring: RecurringInvoice[];
+  bills: Bill[];
+  transactions: Transaction[];
+  journals: JournalEntry[];
+  receipts: Receipt[];
+  employees: Employee[];
+  payrollRuns: PayrollRun[];
+  reconciliations: Reconciliation[];
+}
+
+export type CollectionKey = {
+  [K in keyof BizData]: BizData[K] extends Array<{ id: string }> ? K : never;
+}[keyof BizData];
+
+export type ItemOf<K extends CollectionKey> = BizData[K][number];
