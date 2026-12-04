@@ -73,7 +73,7 @@ npm run android:init
 npm run android:open
 ```
 
-That opens the project in Android Studio, where you can run it on a device or build an APK. For iPhone, use `npm run ios:init` and then `npm run ios:open`.
+That opens the project in Android Studio, where you can run it on a device or build an APK. For iPhone and iPad, see **[IOS.md](IOS.md)**: install from Safari (no Mac needed), or open the ready-made `ios/` Xcode project with `npm run ios:open`.
 
 ## Development
 
