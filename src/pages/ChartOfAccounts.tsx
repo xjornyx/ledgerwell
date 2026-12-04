@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
 import type { Account, AccountType } from '../lib/types';
 import { PAYMENT_SUBTYPES, SUBTYPES, TYPE_LABEL } from '../lib/seed';
-import { balances, displayBalance, postings } from '../lib/ledger';
-import { money, uid } from '../lib/utils';
+import { balances, displayBalance, lastActivity, postings } from '../lib/ledger';
+import { fmtDate, money, uid } from '../lib/utils';
 import { Badge, Field, Menu, Modal, PageHeader, Tabs, confirmAction, toast } from '../components/ui';
 
 const TYPES: AccountType[] = ['asset', 'liability', 'income', 'expense', 'equity'];
@@ -15,17 +15,25 @@ export function ChartOfAccounts() {
   const { upsert, remove } = useStore();
   const [tab, setTab] = useState<AccountType>('asset');
   const [edit, setEdit] = useState<Account | null | undefined>(undefined);
+  const [newSubtype, setNewSubtype] = useState<string | undefined>(undefined);
+  const last = lastActivity(d);
   const [showArchived, setShowArchived] = useState(false);
   const bal = balances(d);
   const used = new Set(postings(d).map((p) => p.accountId));
   const list = d.accounts.filter((a) => a.type === tab && (showArchived || !a.archived));
-  const subtypes = SUBTYPES[tab].filter((s) => list.some((a) => a.subtype === s)).concat([...new Set(list.map((a) => a.subtype))].filter((s) => !SUBTYPES[tab].includes(s)));
+  const subtypes = SUBTYPES[tab].concat([...new Set(list.map((a) => a.subtype))].filter((s) => !SUBTYPES[tab].includes(s)));
   return (
     <div>
       <PageHeader
         title="Chart of Accounts"
         actions={
-          <button className="btn primary" onClick={() => setEdit(null)}>
+          <button
+            className="btn primary"
+            onClick={() => {
+              setNewSubtype(undefined);
+              setEdit(null);
+            }}
+          >
             Add a new account
           </button>
         }
@@ -53,6 +61,7 @@ export function ChartOfAccounts() {
                         <div className="strong">
                           {a.name} {a.archived && <Badge>Archived</Badge>} {a.system && <Badge>System</Badge>}
                         </div>
+                        <div className="muted small">{last.get(a.id) ? `Last transaction on ${fmtDate(last.get(a.id))}` : 'No transactions for this account'}</div>
                         {a.description && <div className="muted small">{a.description}</div>}
                       </td>
                       <td className="r strong nowrap">{money(displayBalance(a, bal.get(a.id) || 0))}</td>
@@ -75,20 +84,51 @@ export function ChartOfAccounts() {
                       </td>
                     </tr>
                   ))}
+                {!list.some((a) => a.subtype === st) && (
+                  <tr>
+                    <td colSpan={4} className="muted small" style={{ fontStyle: 'italic' }}>
+                      You haven't added any {st} accounts yet.
+                    </td>
+                  </tr>
+                )}
+                <tr>
+                  <td colSpan={4}>
+                    <button
+                      className="linkbtn"
+                      onClick={() => {
+                        setNewSubtype(st);
+                        setEdit(null);
+                      }}
+                    >
+                      ⊕ Add a new account
+                    </button>
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
         ))}
       </div>
-      {edit !== undefined && <AccountForm initial={edit ?? undefined} type={tab} onClose={() => setEdit(undefined)} />}
+      {edit !== undefined && (
+        <AccountForm
+          initial={edit ?? undefined}
+          type={tab}
+          subtype={newSubtype}
+          onClose={() => {
+            setEdit(undefined);
+            setNewSubtype(undefined);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-export function AccountForm({ initial, type, onClose }: { initial?: Account; type: AccountType; onClose: () => void }) {
+export function AccountForm({ initial, type, subtype, onClose }: { initial?: Account; type: AccountType; subtype?: string; onClose: () => void }) {
   const d = useBiz();
   const upsert = useStore((s) => s.upsert);
-  const [a, setA] = useState<Account>(initial ?? { id: uid(), name: '', type, subtype: SUBTYPES[type][0], isPayment: PAYMENT_SUBTYPES.includes(SUBTYPES[type][0]) });
+  const st0 = subtype || SUBTYPES[type][0];
+  const [a, setA] = useState<Account>(initial ?? { id: uid(), name: '', type, subtype: st0, isPayment: PAYMENT_SUBTYPES.includes(st0) });
   const set = (p: Partial<Account>) => setA((x) => ({ ...x, ...p }));
   return (
     <Modal
@@ -147,6 +187,16 @@ export function AccountForm({ initial, type, onClose }: { initial?: Account; typ
         <label className="check">
           <input type="checkbox" checked={!!a.isPayment} onChange={(e) => set({ isPayment: e.target.checked })} /> Payment account (holds bank/card transactions)
         </label>
+        {a.isPayment && (
+          <>
+            <Field label="Bank / institution">
+              <input value={a.institution || ''} onChange={(e) => set({ institution: e.target.value })} placeholder="e.g. Wells Fargo" />
+            </Field>
+            <Field label="Last 4 digits">
+              <input value={(a.mask || '').replace(/[^0-9]/g, '')} maxLength={4} inputMode="numeric" onChange={(e) => set({ mask: e.target.value ? `•••• ${e.target.value.replace(/[^0-9]/g, '')}` : undefined })} />
+            </Field>
+          </>
+        )}
         <Field label="Description" className="full">
           <textarea value={a.description || ''} onChange={(e) => set({ description: e.target.value })} />
         </Field>

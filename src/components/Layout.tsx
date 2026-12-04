@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
 import { setCurrency } from '../lib/utils';
-import { ToastHost } from './ui';
+import { Menu, ToastHost } from './ui';
 
 type NavItem = { to: string; label: string; icon?: string };
 type NavGroup = { label: string; icon: string; base: string; items: NavItem[] };
@@ -16,7 +16,9 @@ const groups: (NavItem | NavGroup)[] = [
     items: [
       { to: '/sales/estimates', label: 'Estimates' },
       { to: '/sales/invoices', label: 'Invoices' },
+      { to: '/sales/payments-setup', label: 'Payments setup' },
       { to: '/sales/recurring', label: 'Recurring invoices' },
+      { to: '/sales/checkouts', label: 'Checkouts' },
       { to: '/sales/statements', label: 'Customer statements' },
       { to: '/sales/customers', label: 'Customers' },
       { to: '/sales/products', label: 'Products & Services' },
@@ -41,7 +43,14 @@ const groups: (NavItem | NavGroup)[] = [
       { to: '/accounting/transactions', label: 'Transactions' },
       { to: '/accounting/reconciliation', label: 'Reconciliation' },
       { to: '/accounting/chart-of-accounts', label: 'Chart of Accounts' },
+      { to: '/accounting/tags', label: 'Tags' },
     ],
+  },
+  {
+    label: 'Banking',
+    icon: '⌂',
+    base: '/banking',
+    items: [{ to: '/banking', label: 'Bank accounts' }],
   },
   {
     label: 'Payroll',
@@ -112,6 +121,23 @@ export default function Layout() {
           ))}
           <option value="__manage">+ Manage businesses…</option>
         </select>
+      </div>
+      <div className="create-new">
+        <Menu
+          label="＋ Create new"
+          items={[
+            { label: 'Invoice', onClick: () => nav('/sales/invoices/new') },
+            { label: 'Estimate', onClick: () => nav('/sales/estimates/new') },
+            { label: 'Recurring invoice', onClick: () => nav('/sales/recurring/new') },
+            { label: 'Customer', onClick: () => nav('/sales/customers?new=1') },
+            { label: 'Bill', onClick: () => nav('/purchases/bills/new') },
+            { label: 'Vendor', onClick: () => nav('/purchases/vendors?new=1') },
+            { label: 'Receipt', onClick: () => nav('/purchases/receipts') },
+            { label: 'Transaction', onClick: () => nav('/accounting/transactions?new=income') },
+            { label: 'Journal entry', onClick: () => nav('/accounting/transactions?new=journal') },
+            { label: 'Payroll run', onClick: () => nav('/payroll/run') },
+          ]}
+        />
       </div>
       <nav className="nav">
         {groups.map((g) => {

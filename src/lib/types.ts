@@ -21,6 +21,10 @@ export interface Account {
   /** Payment account: can hold transactions, receive payments, be reconciled. */
   isPayment?: boolean;
   system?: SystemAccount;
+  /** For payment accounts: masked number shown in Banking, e.g. "•••• 7548" */
+  mask?: string;
+  institution?: string;
+  lastImportAt?: string;
   archived?: boolean;
   openingBalance?: number;
   openingDate?: string;
@@ -56,6 +60,8 @@ export interface Contact {
   address?: Address;
   notes?: string;
   accountNumber?: string;
+  /** Vendors: independent contractor who needs a 1099 */
+  contractor?: boolean;
   archived?: boolean;
 }
 
@@ -115,6 +121,8 @@ export interface Invoice {
   viewedAt?: string;
   recurringId?: string;
   estimateId?: string;
+  tagIds?: string[];
+  lastReminderAt?: string;
   createdAt: string;
 }
 
@@ -167,6 +175,7 @@ export interface Bill {
   items: LineItem[];
   notes?: string;
   payments: Payment[];
+  tagIds?: string[];
   createdAt: string;
 }
 
@@ -186,6 +195,8 @@ export interface Transaction {
   reviewed: boolean;
   receiptId?: string;
   importedFrom?: string;
+  tagIds?: string[];
+  ruleId?: string;
 }
 
 export interface JournalLine {
@@ -202,6 +213,7 @@ export interface JournalEntry {
   description: string;
   lines: JournalLine[];
   notes?: string;
+  tagIds?: string[];
 }
 
 export interface Receipt {
@@ -291,6 +303,56 @@ export interface BusinessSettings {
   logoDataUrl?: string;
   showItemDescription: boolean;
   lateReminders: boolean;
+  /** Online payments: a link where customers pay (Stripe/PayPal/Square payment link). {amount} and {invoice} are replaced. */
+  paymentLink?: string;
+  paymentInstructions?: string;
+  paymentsEnabled?: boolean;
+  acceptedMethods?: string[];
+  hiddenWidgets?: string[];
+}
+
+export interface Tag {
+  id: string;
+  name: string;
+  description?: string;
+  group?: string;
+  archived?: boolean;
+}
+
+export type RuleOp = 'contains' | 'equals' | 'startsWith';
+
+export interface Rule {
+  id: string;
+  name: string;
+  active: boolean;
+  op: RuleOp;
+  value: string;
+  direction: 'any' | 'in' | 'out';
+  accountId?: string;
+  minAmount?: number;
+  maxAmount?: number;
+  set: {
+    categoryId?: string;
+    description?: string;
+    vendorId?: string;
+    customerId?: string;
+    tagIds?: string[];
+    reviewed?: boolean;
+  };
+}
+
+export interface Checkout {
+  id: string;
+  name: string;
+  description?: string;
+  price: number;
+  taxIds: string[];
+  incomeAccountId?: string;
+  /** external payment link (Stripe/PayPal/Square). {amount} is replaced. */
+  paymentUrl?: string;
+  buttonLabel?: string;
+  active: boolean;
+  createdAt: string;
 }
 
 export interface BizData {
@@ -311,6 +373,9 @@ export interface BizData {
   employees: Employee[];
   payrollRuns: PayrollRun[];
   reconciliations: Reconciliation[];
+  tags: Tag[];
+  rules: Rule[];
+  checkouts: Checkout[];
 }
 
 export type CollectionKey = {

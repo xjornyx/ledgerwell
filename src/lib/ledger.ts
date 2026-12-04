@@ -13,6 +13,7 @@ export interface Posting {
   sourceId: string;
   description: string;
   contactId?: string;
+  tagIds?: string[];
 }
 
 export function sysAccount(d: BizData, s: SystemAccount): string {
@@ -92,9 +93,14 @@ export function postings(d: BizData): Posting[] {
     push({ date, accountId: equity, amount: -signed, source: 'opening', sourceId: a.id, description: desc });
   }
 
+  const stamp = (from: number, tagIds?: string[]) => {
+    if (tagIds?.length) for (let k = from; k < out.length; k++) out[k].tagIds = tagIds;
+  };
+
   // Invoices
   for (const inv of d.invoices) {
     if (!invoiceIsPosted(inv)) continue;
+    const startInv = out.length;
     const t = calcTotals(inv.items, d.taxes, inv.discount);
     const ratio = t.subtotal > 0 ? (t.subtotal - t.discount) / t.subtotal : 1;
     const desc = `Invoice ${inv.number}`;
@@ -117,10 +123,12 @@ export function postings(d: BizData): Posting[] {
       push({ date: p.date, accountId: p.accountId, amount: p.amount, source: 'invoicePayment', sourceId: inv.id, description: pd, contactId: inv.customerId });
       push({ date: p.date, accountId: AR, amount: -p.amount, source: 'invoicePayment', sourceId: inv.id, description: pd, contactId: inv.customerId });
     }
+    stamp(startInv, inv.tagIds);
   }
 
   // Bills
   for (const b of d.bills) {
+    const startBill = out.length;
     const t = calcTotals(b.items, d.taxes);
     const desc = `Bill ${b.number}`;
     push({ date: b.date, accountId: AP, amount: -t.total, source: 'bill', sourceId: b.id, description: desc, contactId: b.vendorId });
@@ -141,17 +149,29 @@ export function postings(d: BizData): Posting[] {
       push({ date: p.date, accountId: AP, amount: p.amount, source: 'billPayment', sourceId: b.id, description: pd, contactId: b.vendorId });
       push({ date: p.date, accountId: p.accountId, amount: -p.amount, source: 'billPayment', sourceId: b.id, description: pd, contactId: b.vendorId });
     }
+    stamp(startBill, b.tagIds);
   }
 
   // Bank / card transactions
   for (const tx of d.transactions) {
+    const st = out.length;
     for (const p of transactionPostings(d, tx, taxById, accById)) push(p);
+    stamp(st, tx.tagIds);
   }
 
+  const stampLater: [number, string[] | undefined][] = [];
   // Journal entries
   for (const j of d.journals) {
+    const st = out.length;
+    stampLater.push([st, j.tagIds]);
     for (const l of j.lines)
       push({ date: j.date, accountId: l.accountId, amount: (l.debit || 0) - (l.credit || 0), source: 'journal', sourceId: j.id, description: l.description || j.description });
+  }
+
+  for (let k = 0; k < stampLater.length; k++) {
+    const [st, tags] = stampLater[k];
+    const end = k + 1 < stampLater.length ? stampLater[k + 1][0] : out.length;
+    if (tags?.length) for (let x = st; x < end; x++) out[x].tagIds = tags;
   }
 
   // Payroll
@@ -587,3 +607,42 @@ export const SOURCE_LABEL: Record<SourceType, string> = {
   payroll: 'Payroll',
   opening: 'Opening balance',
 };
+
+/** Income, expenses and profit per tag for a period (accrual). */
+export function profitByTag(d: BizData, from: string, to: string) {
+  const accById = new Map(d.accounts.map((a) => [a.id, a]));
+  const rows = new Map<string, { income: number; expense: number }>();
+  const get = (k: string) => {
+    let r = rows.get(k);
+    if (!r) rows.set(k, (r = { income: 0, expense: 0 }));
+    return r;
+  };
+  for (const p of postings(d)) {
+    if (p.date < from || p.date > to) continue;
+    const a = accById.get(p.accountId);
+    if (!a || (a.type !== 'income' && a.type !== 'expense')) continue;
+    const keys = p.tagIds?.length ? p.tagIds : ['__untagged'];
+    for (const k of keys) {
+      const r = get(k);
+      if (a.type === 'income') r.income -= p.amount;
+      else r.expense += p.amount;
+    }
+  }
+  return [...rows.entries()]
+    .map(([id, r]) => ({
+      id,
+      name: id === '__untagged' ? 'Untagged' : d.tags.find((t) => t.id === id)?.name ?? '(deleted tag)',
+      group: d.tags.find((t) => t.id === id)?.group ?? '',
+      income: round2(r.income),
+      expense: round2(r.expense),
+      profit: round2(r.income - r.expense),
+    }))
+    .sort((a, b) => (a.id === '__untagged' ? 1 : b.id === '__untagged' ? -1 : b.income - a.income));
+}
+
+/** Last posting date per account. */
+export function lastActivity(d: BizData): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const p of postings(d)) if (p.source !== 'opening') m.set(p.accountId, p.date);
+  return m;
+}

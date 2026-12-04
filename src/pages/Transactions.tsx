@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
-import type { BizData, JournalEntry, JournalLine, Transaction } from '../lib/types';
+import { parseOFX } from '../lib/ofx';
+import type { BizData, JournalEntry, JournalLine, Rule, RuleOp, Transaction } from '../lib/types';
+import { applyRules } from '../lib/rules';
 import { postings, rawBalance, displayBalance } from '../lib/ledger';
 import { download, fmtDate, money, parseCSV, round2, toCSV, today, uid } from '../lib/utils';
-import { AccountSelect, Badge, Empty, Field, Menu, Modal, PageHeader, PaymentAccountSelect, SearchInput, confirmAction, toast } from '../components/ui';
+import { AccountSelect, Badge, Empty, Field, Menu, Modal, PageHeader, PaymentAccountSelect, SearchInput, TagPicker, confirmAction, toast } from '../components/ui';
 
 interface Row {
   key: string;
@@ -18,24 +20,25 @@ interface Row {
   tx?: Transaction;
   link?: string;
   reviewed: boolean;
+  tagIds?: string[];
 }
 
 function buildRows(d: BizData): Row[] {
   const rows: Row[] = [];
   const acc = (id?: string) => d.accounts.find((a) => a.id === id)?.name ?? '';
   for (const t of d.transactions)
-    rows.push({ key: 't' + t.id, kind: 'tx', id: t.id, date: t.date, description: t.description, accountId: t.accountId, amount: t.amount, category: t.categoryId ? acc(t.categoryId) : '', tx: t, reviewed: t.reviewed });
+    rows.push({ key: 't' + t.id, kind: 'tx', id: t.id, date: t.date, description: t.description, accountId: t.accountId, amount: t.amount, category: t.categoryId ? acc(t.categoryId) : '', tx: t, reviewed: t.reviewed, tagIds: t.tagIds });
   for (const i of d.invoices) {
     if (i.status === 'void' || i.status === 'draft') continue;
     for (const p of i.payments)
-      rows.push({ key: 'ip' + p.id, kind: 'invoicePayment', id: i.id, date: p.date, description: `Invoice payment ${i.number} – ${d.customers.find((c) => c.id === i.customerId)?.name ?? ''}`, accountId: p.accountId, amount: p.amount, category: 'Accounts Receivable', link: `/sales/invoices/${i.id}`, reviewed: true });
+      rows.push({ key: 'ip' + p.id, kind: 'invoicePayment', id: i.id, date: p.date, description: `Invoice payment ${i.number} – ${d.customers.find((c) => c.id === i.customerId)?.name ?? ''}`, accountId: p.accountId, amount: p.amount, category: 'Accounts Receivable', link: `/sales/invoices/${i.id}`, reviewed: true, tagIds: i.tagIds });
   }
   for (const b of d.bills)
     for (const p of b.payments)
-      rows.push({ key: 'bp' + p.id, kind: 'billPayment', id: b.id, date: p.date, description: `Bill payment ${b.number} – ${d.vendors.find((v) => v.id === b.vendorId)?.name ?? ''}`, accountId: p.accountId, amount: -p.amount, category: 'Accounts Payable', link: `/purchases/bills/${b.id}`, reviewed: true });
+      rows.push({ key: 'bp' + p.id, kind: 'billPayment', id: b.id, date: p.date, description: `Bill payment ${b.number} – ${d.vendors.find((v) => v.id === b.vendorId)?.name ?? ''}`, accountId: p.accountId, amount: -p.amount, category: 'Accounts Payable', link: `/purchases/bills/${b.id}`, reviewed: true, tagIds: b.tagIds });
   for (const j of d.journals) {
     const total = round2(j.lines.reduce((s, l) => s + (l.debit || 0), 0));
-    rows.push({ key: 'j' + j.id, kind: 'journal', id: j.id, date: j.date, description: j.description, amount: total, category: 'Journal entry', reviewed: true });
+    rows.push({ key: 'j' + j.id, kind: 'journal', id: j.id, date: j.date, description: j.description, amount: total, category: 'Journal entry', reviewed: true, tagIds: j.tagIds });
   }
   for (const r of d.payrollRuns) {
     const net = round2(r.lines.reduce((s, l) => s + l.net, 0));
@@ -47,180 +50,298 @@ function buildRows(d: BizData): Row[] {
 export function Transactions() {
   const d = useBiz();
   const nav = useNavigate();
-  const [sp] = useSearchParams();
+  const [sp, setSp] = useSearchParams();
   const { mutate, upsert } = useStore();
   const focus = sp.get('focus');
   const [account, setAccount] = useState(sp.get('account') || '');
   const [type, setType] = useState<'' | 'in' | 'out'>('');
   const [reviewed, setReviewed] = useState<'' | 'yes' | 'no'>('');
+  const [category, setCategory] = useState('');
+  const [tag, setTag] = useState(sp.get('tag') || '');
   const [q, setQ] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [sort, setSort] = useState<'dateDesc' | 'dateAsc' | 'amtDesc' | 'amtAsc'>('dateDesc');
+  const [showFilters, setShowFilters] = useState(false);
+  const [showRec, setShowRec] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editTx, setEditTx] = useState<Transaction | null>(null);
   const [editJ, setEditJ] = useState<JournalEntry | null>(null);
   const [importing, setImporting] = useState(false);
+  const [rules, setRules] = useState(false);
   const [limit, setLimit] = useState(100);
+  const [newDir, setNewDir] = useState<'in' | 'out'>('out');
 
   const all = useMemo(() => buildRows(d), [d]);
-  const list = all.filter(
-    (r) =>
-      (!account || r.accountId === account || (r.kind === 'journal' && d.journals.find((j) => j.id === r.id)?.lines.some((l) => l.accountId === account))) &&
-      (!type || (type === 'in' ? r.amount > 0 : r.amount < 0)) &&
-      (!reviewed || (reviewed === 'yes' ? r.reviewed : !r.reviewed)) &&
-      (!from || r.date >= from) &&
-      (!to || r.date <= to) &&
-      (r.description + ' ' + r.category).toLowerCase().includes(q.toLowerCase()),
-  );
+  const reconciledKeys = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of d.reconciliations) if (r.completed) for (const k of r.clearedIds) s.add(k.split(':').slice(0, 2).join(':'));
+    return s;
+  }, [d]);
+  const isReconciled = (r: Row) => reconciledKeys.has(`${r.kind === 'tx' ? 'transaction' : r.kind}:${r.id}`);
+  const filtersActive = [type, reviewed, category, tag, from, to].filter(Boolean).length;
+  const list = all
+    .filter(
+      (r) =>
+        (!account || r.accountId === account || (r.kind === 'journal' && d.journals.find((j) => j.id === r.id)?.lines.some((l) => l.accountId === account))) &&
+        (!type || (type === 'in' ? r.amount > 0 : r.amount < 0)) &&
+        (!reviewed || (reviewed === 'yes' ? r.reviewed : !r.reviewed)) &&
+        (!category || (category === '__uncat' ? r.kind === 'tx' && !r.tx?.categoryId : r.tx?.categoryId === category)) &&
+        (!tag || r.tagIds?.includes(tag)) &&
+        (!from || r.date >= from) &&
+        (!to || r.date <= to) &&
+        (r.description + ' ' + r.category + ' ' + Math.abs(r.amount).toFixed(2)).toLowerCase().includes(q.toLowerCase()),
+    )
+    .sort((a, b) => {
+      switch (sort) {
+        case 'dateAsc':
+          return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+        case 'amtDesc':
+          return Math.abs(b.amount) - Math.abs(a.amount);
+        case 'amtAsc':
+          return Math.abs(a.amount) - Math.abs(b.amount);
+        default:
+          return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
+      }
+    });
   const paymentAccounts = d.accounts.filter((a) => a.isPayment && !a.archived);
   const ps = postings(d);
+  const balanceOf = (id: string) => {
+    const a = d.accounts.find((x) => x.id === id)!;
+    return displayBalance(a, rawBalance(ps, id));
+  };
+  const totalCash = round2(paymentAccounts.reduce((s, a) => s + (a.type === 'asset' ? balanceOf(a.id) : -balanceOf(a.id)), 0));
   const unreviewed = all.filter((r) => !r.reviewed).length;
 
-  const [newDir, setNewDir] = useState<'in' | 'out'>('out');
   const newTx = (dir: 'in' | 'out'): Transaction => {
     setNewDir(dir);
     return { id: uid(), date: today(), description: '', accountId: account || paymentAccounts[0]?.id || '', amount: 0, reviewed: true };
   };
-
+  const want = sp.get('new');
+  useEffect(() => {
+    if (!want) return;
+    if (want === 'journal') setEditJ({ id: uid(), date: today(), description: '', lines: [blankLine(), blankLine()] });
+    else setEditTx(newTx(want === 'income' ? 'in' : 'out'));
+    setSp((p) => {
+      p.delete('new');
+      return p;
+    }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [want]);
   const bulk = (fn: (t: Transaction) => void) => {
     mutate((dd) => {
       for (const t of dd.transactions) if (selected.has(t.id)) fn(t);
     });
     setSelected(new Set());
   };
-
   const openRow = (r: Row) => {
     if (r.kind === 'tx' && r.tx) setEditTx(r.tx);
     else if (r.kind === 'journal') setEditJ(d.journals.find((j) => j.id === r.id) || null);
     else if (r.link) nav(r.link);
   };
+  const applyAllRules = () => {
+    let n = 0;
+    mutate((dd) => {
+      for (const t of dd.transactions) if (!t.reviewed && applyRules(dd, t)) n++;
+    });
+    toast(n ? `Rules updated ${n} transactions` : 'No unreviewed transactions matched your rules');
+  };
+  const txSelectable = list.filter((r) => r.kind === 'tx');
 
   return (
     <div>
       <PageHeader
         title="Transactions"
-        sub={unreviewed ? <span><Badge tone="warn">{unreviewed} to review</Badge></span> : undefined}
+        sub={unreviewed ? <Badge tone="warn">{unreviewed} to review</Badge> : undefined}
         actions={
           <>
-            <button className="btn" onClick={() => setImporting(true)}>
-              Upload bank statement
-            </button>
+            <Menu
+              label="Add transaction ▾"
+              items={[
+                { label: 'Add income (deposit)', onClick: () => setEditTx(newTx('in')) },
+                { label: 'Add expense (withdrawal)', onClick: () => setEditTx(newTx('out')) },
+                { label: 'Add journal entry', onClick: () => setEditJ({ id: uid(), date: today(), description: '', lines: [blankLine(), blankLine()] }) },
+              ]}
+            />
             <Menu
               label="More ▾"
               items={[
-                { label: 'Add journal entry', onClick: () => setEditJ({ id: uid(), date: today(), description: '', lines: [blankLine(), blankLine()] }) },
+                { label: 'Upload a bank statement (CSV / OFX / QFX)', onClick: () => setImporting(true) },
+                { label: 'Reconcile an account', onClick: () => nav('/accounting/reconciliation') },
                 {
                   label: 'Export CSV',
-                  onClick: () => download('transactions.csv', toCSV([['Date', 'Description', 'Account', 'Category', 'Amount', 'Reviewed'], ...list.map((r) => [r.date, r.description, d.accounts.find((a) => a.id === r.accountId)?.name || '', r.category || 'Uncategorized', r.amount, r.reviewed ? 'yes' : 'no'])]), 'text/csv'),
+                  onClick: () => download('transactions.csv', toCSV([['Date', 'Description', 'Account', 'Category', 'Amount', 'Reviewed', 'Tags'], ...list.map((r) => [r.date, r.description, d.accounts.find((a) => a.id === r.accountId)?.name || '', r.category || 'Uncategorized', r.amount, r.reviewed ? 'yes' : 'no', (r.tagIds || []).map((t) => d.tags.find((x) => x.id === t)?.name).join('; ')])]), 'text/csv'),
                 },
               ]}
             />
-            <button className="btn" onClick={() => setEditTx(newTx('in'))}>
-              Add income
-            </button>
-            <button className="btn primary" onClick={() => setEditTx(newTx('out'))}>
-              Add expense
-            </button>
           </>
         }
       />
-      <div className="grid cols-4 mb">
-        {paymentAccounts.slice(0, 4).map((a) => (
-          <button key={a.id} className="card stat" style={{ textAlign: 'left', cursor: 'pointer', borderColor: account === a.id ? 'var(--brand)' : undefined, font: 'inherit' }} onClick={() => setAccount(account === a.id ? '' : a.id)}>
-            <div className="label">{a.name}</div>
-            <div className="value" style={{ fontSize: 20 }}>{money(displayBalance(a, rawBalance(ps, a.id)))}</div>
-            <div className="hint">{a.type === 'liability' ? 'Balance owed' : 'Balance in books'}</div>
-          </button>
-        ))}
-      </div>
-      <div className="toolbar">
-        <Field label="Account">
-          <select value={account} onChange={(e) => setAccount(e.target.value)}>
-            <option value="">All accounts</option>
-            {d.accounts
-              .filter((a) => a.isPayment)
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
+      <div className="grid cols-2 mb" style={{ gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)' }}>
+        <div className="card" style={{ padding: '10px 14px' }}>
+          <select aria-label="Account" value={account} onChange={(e) => setAccount(e.target.value)} style={{ border: 0, fontWeight: 600, fontSize: 15 }}>
+            <option value="">All accounts — {money(totalCash)}</option>
+            {paymentAccounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+                {a.mask ? ` ${a.mask}` : ''} — {money(balanceOf(a.id))}
+              </option>
+            ))}
           </select>
-        </Field>
-        <Field label="Type">
-          <select value={type} onChange={(e) => setType(e.target.value as '' | 'in' | 'out')}>
-            <option value="">All</option>
-            <option value="in">Deposits</option>
-            <option value="out">Withdrawals</option>
-          </select>
-        </Field>
-        <Field label="Status">
-          <select value={reviewed} onChange={(e) => setReviewed(e.target.value as '' | 'yes' | 'no')}>
-            <option value="">All</option>
-            <option value="no">Not reviewed</option>
-            <option value="yes">Reviewed</option>
-          </select>
-        </Field>
-        <Field label="From">
-          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </Field>
-        <Field label="To">
-          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-        </Field>
-        <SearchInput value={q} onChange={setQ} placeholder="Search description or category" />
-      </div>
-      {selected.size > 0 && (
-        <div className="alert row wrap mb">
-          <strong>{selected.size} selected</strong>
-          <span>Categorize as</span>
-          <div style={{ minWidth: 200 }}>
-            <AccountSelect d={d} value="" onChange={(id) => id && bulk((t) => (t.categoryId = id))} placeholder="Choose category…" />
-          </div>
-          <button className="btn sm" onClick={() => bulk((t) => (t.reviewed = true))}>
-            Mark reviewed
-          </button>
-          <button className="btn sm" onClick={() => bulk((t) => (t.reviewed = false))}>
-            Mark unreviewed
-          </button>
-          <button
-            className="btn sm danger"
-            onClick={() => {
-              if (!confirmAction(`Delete ${selected.size} transactions?`)) return;
-              mutate((dd) => {
-                dd.transactions = dd.transactions.filter((t) => !selected.has(t.id));
-              });
-              setSelected(new Set());
-            }}
-          >
-            Delete
-          </button>
-          <button className="btn sm ghost" onClick={() => setSelected(new Set())}>
-            Clear
-          </button>
         </div>
-      )}
+        <label className="card row between" style={{ padding: '10px 14px', cursor: 'pointer' }}>
+          <span className="strong">⚖ Reconciliation status</span>
+          <input type="checkbox" role="switch" className="switch" checked={showRec} onChange={(e) => setShowRec(e.target.checked)} />
+        </label>
+      </div>
+      <div className="card" style={{ padding: '10px 12px', marginBottom: 10 }}>
+        <div className="row wrap between" style={{ gap: 8 }}>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <label className="check">
+              <input
+                type="checkbox"
+                aria-label="Select all"
+                checked={txSelectable.length > 0 && txSelectable.every((r) => selected.has(r.id))}
+                onChange={(e) => setSelected(e.target.checked ? new Set(txSelectable.map((r) => r.id)) : new Set())}
+              />
+              {selected.size ? `${selected.size} selected` : 'Select all'}
+            </label>
+            {selected.size > 0 && (
+              <>
+                <div style={{ minWidth: 190 }}>
+                  <AccountSelect d={d} value="" onChange={(id) => id && bulk((t) => ((t.categoryId = id), (t.reviewed = true)))} placeholder="Categorize as…" />
+                </div>
+                {d.tags.length > 0 && (
+                  <select style={{ width: 'auto' }} value="" aria-label="Add tag" onChange={(e) => e.target.value && bulk((t) => (t.tagIds = [...new Set([...(t.tagIds || []), e.target.value])]))}>
+                    <option value="">Add tag…</option>
+                    {d.tags.filter((t) => !t.archived).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button className="btn sm" onClick={() => bulk((t) => (t.reviewed = true))}>
+                  ✓ Mark reviewed
+                </button>
+                <button className="btn sm" onClick={() => bulk((t) => (t.reviewed = false))}>
+                  Mark unreviewed
+                </button>
+                <button
+                  className="btn sm danger"
+                  onClick={() => {
+                    if (!confirmAction(`Delete ${selected.size} transactions?`)) return;
+                    mutate((dd) => {
+                      dd.transactions = dd.transactions.filter((t) => !selected.has(t.id));
+                    });
+                    setSelected(new Set());
+                  }}
+                >
+                  🗑 Delete
+                </button>
+              </>
+            )}
+          </div>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <button className={`btn sm ${filtersActive ? 'primary' : ''}`} onClick={() => setShowFilters((x) => !x)}>
+              ⛃ Filter{filtersActive ? ` (${filtersActive})` : ''}
+            </button>
+            <select aria-label="Sort" style={{ width: 'auto' }} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+              <option value="dateDesc">Newest first</option>
+              <option value="dateAsc">Oldest first</option>
+              <option value="amtDesc">Largest amount</option>
+              <option value="amtAsc">Smallest amount</option>
+            </select>
+            <Menu
+              label="Auto-updates ▾"
+              items={[
+                { label: `Manage rules (${d.rules.length})`, onClick: () => setRules(true) },
+                { label: 'Apply rules to unreviewed transactions', onClick: applyAllRules },
+              ]}
+            />
+            <SearchInput value={q} onChange={setQ} placeholder="Search transactions" />
+          </div>
+        </div>
+        {showFilters && (
+          <div className="toolbar mt-s" style={{ marginBottom: 0 }}>
+            <Field label="Type">
+              <select value={type} onChange={(e) => setType(e.target.value as '' | 'in' | 'out')}>
+                <option value="">Deposits & withdrawals</option>
+                <option value="in">Deposits</option>
+                <option value="out">Withdrawals</option>
+              </select>
+            </Field>
+            <Field label="Status">
+              <select value={reviewed} onChange={(e) => setReviewed(e.target.value as '' | 'yes' | 'no')}>
+                <option value="">All</option>
+                <option value="no">Not reviewed</option>
+                <option value="yes">Reviewed</option>
+              </select>
+            </Field>
+            <Field label="Category">
+              <select value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="">All categories</option>
+                <option value="__uncat">Uncategorized</option>
+                {d.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {d.tags.length > 0 && (
+              <Field label="Tag">
+                <select value={tag} onChange={(e) => setTag(e.target.value)}>
+                  <option value="">All tags</option>
+                  {d.tags.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field label="From">
+              <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            </Field>
+            <Field label="To">
+              <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            </Field>
+            {filtersActive > 0 && (
+              <button
+                className="btn sm ghost"
+                onClick={() => {
+                  setType('');
+                  setReviewed('');
+                  setCategory('');
+                  setTag('');
+                  setFrom('');
+                  setTo('');
+                }}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       <div className="card">
         {list.length === 0 ? (
           <Empty icon="💳" title="No transactions match">
-            Add income or expenses manually, or upload a CSV bank statement.
+            Add income or expenses, or upload a bank statement (CSV, OFX or QFX).
           </Empty>
         ) : (
           <div className="table-wrap">
             <table className="t responsive">
               <thead>
                 <tr>
-                  <th style={{ width: 32 }}>
-                    <input
-                      type="checkbox"
-                      aria-label="Select all"
-                      checked={list.filter((r) => r.kind === 'tx').length > 0 && list.filter((r) => r.kind === 'tx').every((r) => selected.has(r.id))}
-                      onChange={(e) => setSelected(e.target.checked ? new Set(list.filter((r) => r.kind === 'tx').map((r) => r.id)) : new Set())}
-                    />
-                  </th>
+                  <th style={{ width: 32 }} />
                   <th>Date</th>
                   <th>Description</th>
                   <th className="hide-sm">Account</th>
                   <th className="hide-sm">Category</th>
                   <th className="r">Amount</th>
+                  {showRec && <th className="hide-sm">Reconciled</th>}
                   <th className="hide-sm">Reviewed</th>
                 </tr>
               </thead>
@@ -242,10 +363,19 @@ export function Transactions() {
                         />
                       )}
                     </td>
-                    <td className="nowrap">{fmtDate(r.date)}</td>
+                    <td className="nowrap strong">{fmtDate(r.date)}</td>
                     <td>
                       <div className="strong">{r.description || '(no description)'}</div>
                       {r.kind !== 'tx' && <div className="muted small">{r.kind === 'journal' ? 'Journal entry' : r.kind === 'payroll' ? 'Payroll run' : 'Linked payment'}</div>}
+                      {!!r.tagIds?.length && (
+                        <div className="row wrap" style={{ gap: 4, marginTop: 3 }}>
+                          {r.tagIds.map((t) => (
+                            <span key={t} className="badge brand">
+                              🏷 {d.tags.find((x) => x.id === t)?.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="hide-sm">{d.accounts.find((a) => a.id === r.accountId)?.name || '—'}</td>
                     <td className="hide-sm" onClick={(e) => r.kind === 'tx' && e.stopPropagation()}>
@@ -262,12 +392,15 @@ export function Transactions() {
                         <span className="muted">{r.category}</span>
                       )}
                     </td>
-                    <td className={`r strong nowrap ${r.kind === 'journal' ? '' : r.amount >= 0 ? 'pos' : ''}`}>{money(r.amount)}</td>
+                    <td className={`r strong nowrap ${r.kind === 'journal' ? '' : r.amount >= 0 ? 'pos' : ''}`}>{money(r.kind === 'journal' ? r.amount : Math.abs(r.amount))}</td>
+                    {showRec && <td className="hide-sm">{isReconciled(r) ? <Badge tone="ok">Reconciled</Badge> : <span className="muted small">—</span>}</td>}
                     <td className="hide-sm" onClick={(e) => e.stopPropagation()}>
                       {r.kind === 'tx' && r.tx ? (
-                        <input type="checkbox" aria-label="Reviewed" checked={r.reviewed} onChange={(e) => upsert('transactions', { ...r.tx!, reviewed: e.target.checked })} />
+                        <button className={`review ${r.reviewed ? 'on' : ''}`} aria-label={r.reviewed ? 'Mark unreviewed' : 'Mark reviewed'} aria-pressed={r.reviewed} onClick={() => upsert('transactions', { ...r.tx!, reviewed: !r.reviewed })}>
+                          ✓
+                        </button>
                       ) : (
-                        <span className="muted">✓</span>
+                        <span className="review on" aria-label="Reviewed">✓</span>
                       )}
                     </td>
                   </tr>
@@ -287,7 +420,159 @@ export function Transactions() {
       {editTx && <TransactionForm initial={editTx} defaultDir={newDir} onClose={() => setEditTx(null)} />}
       {editJ && <JournalForm initial={editJ} onClose={() => setEditJ(null)} />}
       {importing && <ImportModal onClose={() => setImporting(false)} defaultAccount={account || paymentAccounts[0]?.id} />}
+      {rules && <RulesModal onClose={() => setRules(false)} />}
     </div>
+  );
+}
+
+function RulesModal({ onClose }: { onClose: () => void }) {
+  const d = useBiz();
+  const { upsert, remove } = useStore();
+  const [edit, setEdit] = useState<Rule | null>(null);
+  if (edit)
+    return (
+      <Modal
+        title={d.rules.some((r) => r.id === edit.id) ? 'Edit rule' : 'New rule'}
+        onClose={() => setEdit(null)}
+        wide
+        footer={
+          <>
+            <button className="btn" onClick={() => setEdit(null)}>
+              Back
+            </button>
+            <button
+              className="btn primary"
+              onClick={() => {
+                if (!edit.value.trim()) return toast('Enter the text to match');
+                upsert('rules', { ...edit, name: edit.name.trim() || `Description ${edit.op === 'equals' ? 'is' : edit.op === 'startsWith' ? 'starts with' : 'contains'} "${edit.value}"` });
+                toast('Rule saved');
+                setEdit(null);
+              }}
+            >
+              Save rule
+            </button>
+          </>
+        }
+      >
+        <div className="form-grid">
+          <Field label="Rule name" className="full">
+            <input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="e.g. Gas stations" />
+          </Field>
+          <h3 className="full">When a transaction…</h3>
+          <Field label="Description">
+            <select value={edit.op} onChange={(e) => setEdit({ ...edit, op: e.target.value as RuleOp })}>
+              <option value="contains">contains</option>
+              <option value="startsWith">starts with</option>
+              <option value="equals">is exactly</option>
+            </select>
+          </Field>
+          <Field label="Text">
+            <input value={edit.value} onChange={(e) => setEdit({ ...edit, value: e.target.value })} placeholder="e.g. SHELL" />
+          </Field>
+          <Field label="Is a">
+            <select value={edit.direction} onChange={(e) => setEdit({ ...edit, direction: e.target.value as Rule['direction'] })}>
+              <option value="any">Deposit or withdrawal</option>
+              <option value="in">Deposit</option>
+              <option value="out">Withdrawal</option>
+            </select>
+          </Field>
+          <Field label="In account">
+            <AccountSelect d={d} value={edit.accountId} onChange={(v) => setEdit({ ...edit, accountId: v || undefined })} filter={(a) => !!a.isPayment} allowEmpty placeholder="Any account" />
+          </Field>
+          <Field label="Amount at least">
+            <input type="number" step="0.01" value={edit.minAmount ?? ''} onChange={(e) => setEdit({ ...edit, minAmount: e.target.value === '' ? undefined : Number(e.target.value) })} />
+          </Field>
+          <Field label="Amount at most">
+            <input type="number" step="0.01" value={edit.maxAmount ?? ''} onChange={(e) => setEdit({ ...edit, maxAmount: e.target.value === '' ? undefined : Number(e.target.value) })} />
+          </Field>
+          <h3 className="full">…then</h3>
+          <Field label="Categorize as">
+            <AccountSelect d={d} value={edit.set.categoryId} onChange={(v) => setEdit({ ...edit, set: { ...edit.set, categoryId: v || undefined } })} allowEmpty placeholder="Don't change" />
+          </Field>
+          <Field label="Rename description to">
+            <input value={edit.set.description || ''} onChange={(e) => setEdit({ ...edit, set: { ...edit.set, description: e.target.value || undefined } })} placeholder="Don't change" />
+          </Field>
+          <Field label="Vendor (withdrawals)">
+            <select value={edit.set.vendorId || ''} onChange={(e) => setEdit({ ...edit, set: { ...edit.set, vendorId: e.target.value || undefined } })}>
+              <option value="">Don't change</option>
+              {d.vendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Customer (deposits)">
+            <select value={edit.set.customerId || ''} onChange={(e) => setEdit({ ...edit, set: { ...edit.set, customerId: e.target.value || undefined } })}>
+              <option value="">Don't change</option>
+              {d.customers.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Add tags" className="full">
+            <TagPicker d={d} value={edit.set.tagIds} onChange={(tagIds) => setEdit({ ...edit, set: { ...edit.set, tagIds } })} />
+          </Field>
+          <label className="check full">
+            <input type="checkbox" checked={!!edit.set.reviewed} onChange={(e) => setEdit({ ...edit, set: { ...edit.set, reviewed: e.target.checked } })} /> Mark as reviewed
+          </label>
+          <label className="check full">
+            <input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Rule is active
+          </label>
+        </div>
+      </Modal>
+    );
+  return (
+    <Modal
+      title="Auto-update rules"
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+          <button className="btn primary" onClick={() => setEdit({ id: uid(), name: '', active: true, op: 'contains', value: '', direction: 'any', set: {} })}>
+            New rule
+          </button>
+        </>
+      }
+    >
+      <p className="muted">Rules categorize, rename and tag imported transactions automatically. The first matching rule wins.</p>
+      {d.rules.length === 0 ? (
+        <Empty title="No rules yet" />
+      ) : (
+        <table className="t">
+          <tbody>
+            {d.rules.map((r) => (
+              <tr key={r.id} className="click" onClick={() => setEdit(r)}>
+                <td>
+                  <div className="strong">{r.name}</div>
+                  <div className="muted small">
+                    Description {r.op === 'equals' ? 'is' : r.op === 'startsWith' ? 'starts with' : 'contains'} “{r.value}”
+                    {r.set.categoryId && ` → ${d.accounts.find((a) => a.id === r.set.categoryId)?.name}`}
+                  </div>
+                </td>
+                <td>{r.active ? <Badge tone="ok">Active</Badge> : <Badge>Off</Badge>}</td>
+                <td className="r">
+                  <button
+                    className="linkbtn danger"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (confirmAction('Delete rule?')) remove('rules', r.id);
+                    }}
+                  >
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Modal>
   );
 }
 
@@ -393,6 +678,9 @@ function TransactionForm({ initial, onClose, defaultDir }: { initial: Transactio
             </div>
           </Field>
         )}
+        <Field label="Tags" className="full">
+          <TagPicker d={d} value={t.tagIds} onChange={(tagIds) => set({ tagIds })} />
+        </Field>
         <Field label="Notes" className="full">
           <textarea value={t.notes || ''} onChange={(e) => set({ notes: e.target.value })} />
         </Field>
@@ -448,6 +736,9 @@ export function JournalForm({ initial, onClose }: { initial: JournalEntry; onClo
         </Field>
         <Field label="Description">
           <input value={j.description} onChange={(e) => setJ({ ...j, description: e.target.value })} />
+        </Field>
+        <Field label="Tags" className="full">
+          <TagPicker d={d} value={j.tagIds} onChange={(tagIds) => setJ({ ...j, tagIds })} />
         </Field>
       </div>
       <div className="table-wrap">
@@ -536,7 +827,9 @@ const parseAmount = (s: string) => {
   return neg ? -v : v;
 };
 
-function ImportModal({ onClose, defaultAccount }: { onClose: () => void; defaultAccount?: string }) {
+/** Parses OFX/QFX (SGML or XML) bank downloads. */
+
+export function ImportModal({ onClose, defaultAccount }: { onClose: () => void; defaultAccount?: string }) {
   const d = useBiz();
   const mutate = useStore((s) => s.mutate);
   const [accountId, setAccountId] = useState(defaultAccount || '');
@@ -544,8 +837,15 @@ function ImportModal({ onClose, defaultAccount }: { onClose: () => void; default
   const [hasHeader, setHasHeader] = useState(true);
   const [map, setMap] = useState({ date: 0, desc: 1, amount: 2, debit: -1, credit: -1 });
   const [dateFmt, setDateFmt] = useState<'auto' | 'mdy' | 'dmy'>('auto');
+  const [ofx, setOfx] = useState<ReturnType<typeof parseOFX> | null>(null);
 
   const load = (text: string) => {
+    if (/<OFX>|<STMTTRN>/i.test(text)) {
+      setOfx(parseOFX(text));
+      setRows([]);
+      return;
+    }
+    setOfx(null);
     const r = parseCSV(text);
     setRows(r);
     if (r.length) {
@@ -572,7 +872,7 @@ function ImportModal({ onClose, defaultAccount }: { onClose: () => void; default
     return hit?.categoryId;
   };
 
-  const parsed = data
+  const parsed = ofx ?? data
     .map((r) => {
       const date = parseDate(r[map.date] || '', dateFmt);
       const description = (r[map.desc] || '').trim();
@@ -595,9 +895,13 @@ function ImportModal({ onClose, defaultAccount }: { onClose: () => void; default
           dupes++;
           continue;
         }
-        dd.transactions.push({ id: uid(), date: r.date!, description: r.description, amount: r.amount, accountId, categoryId: guess(r.description), reviewed: false, importedFrom: 'csv' });
+        const tx: Transaction = { id: uid(), date: r.date!, description: r.description, amount: r.amount, accountId, reviewed: false, importedFrom: ofx ? 'ofx' : 'csv' };
+        if (!applyRules(dd, tx)) tx.categoryId = guess(r.description);
+        dd.transactions.push(tx);
         added++;
       }
+      const acc = dd.accounts.find((a) => a.id === accountId);
+      if (acc) acc.lastImportAt = today();
     });
     toast(`Imported ${added} transactions${dupes ? `, skipped ${dupes} duplicates` : ''}`);
     onClose();
@@ -605,7 +909,7 @@ function ImportModal({ onClose, defaultAccount }: { onClose: () => void; default
 
   return (
     <Modal
-      title="Upload a bank statement (CSV)"
+      title="Upload a bank statement (CSV, OFX or QFX)"
       onClose={onClose}
       wide
       footer={
@@ -625,12 +929,17 @@ function ImportModal({ onClose, defaultAccount }: { onClose: () => void; default
             <PaymentAccountSelect d={d} value={accountId} onChange={setAccountId} />
           </Field>
           <Field label="CSV file">
-            <input type="file" accept=".csv,text/csv" onChange={async (e) => e.target.files?.[0] && load(await e.target.files[0].text())} />
+            <input type="file" accept=".csv,.ofx,.qfx,text/csv" onChange={async (e) => e.target.files?.[0] && load(await e.target.files[0].text())} />
           </Field>
         </div>
         <Field label="…or paste CSV text">
           <textarea placeholder={'Date,Description,Amount\n2026-01-03,Coffee shop,-4.50'} onChange={(e) => load(e.target.value)} />
         </Field>
+        {ofx && (
+          <div className="alert ok">
+            Read {ofx.length} transactions from your OFX/QFX file{ofx.length ? ` (${ofx[ofx.length - 1].date} – ${ofx[0].date})` : ''}.
+          </div>
+        )}
         {rows.length > 0 && (
           <>
             <div className="form-grid">

@@ -111,6 +111,26 @@ h3 {
 .nav {
   padding: 4px 8px 24px;
 }
+.create-new {
+  margin: 0 12px 10px;
+}
+.create-new .menu,
+.create-new .menu > .btn {
+  width: 100%;
+}
+.create-new .menu > .btn {
+  background: #19b394;
+  border-color: #19b394;
+  color: #fff;
+  font-weight: 600;
+  justify-content: center;
+}
+.create-new .menu-list {
+  left: 0;
+  right: auto;
+  width: 100%;
+  z-index: 30;
+}
 .nav-group-title {
   display: flex;
   align-items: center;
@@ -506,6 +526,13 @@ textarea {
 .toolbar select {
   width: auto;
   min-width: 150px;
+}
+.toolbar input[type='checkbox'],
+.toolbar input[type='radio'] {
+  min-width: 0;
+}
+.toolbar .check {
+  align-self: center;
 }
 
 /* ---------- Badges ---------- */
@@ -944,4 +971,95 @@ textarea {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+}
+
+.chip {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.chip.on {
+  background: var(--brand-50);
+  border-color: var(--brand);
+  color: var(--brand-600);
+  font-weight: 600;
+}
+.review {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line);
+  background: #fff;
+  color: #c3ccd5;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+}
+.review.on {
+  background: var(--ok-50);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+input.switch {
+  appearance: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 99px;
+  background: #cdd5dd;
+  position: relative;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  transition: background 0.15s;
+}
+input.switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 0.15s;
+}
+input.switch:checked {
+  background: var(--brand);
+}
+input.switch:checked::after {
+  left: 21px;
+}
+
+.dropzone {
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  background: #fff;
+}
+.dropzone.over {
+  border-color: var(--brand, #0e7c6b);
+  background: #eefaf6;
+}
+.drop-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 14px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+label.drop-opt:hover {
+  background: var(--line-2);
+}
+.drop-opt .big {
+  font-size: 26px;
 }

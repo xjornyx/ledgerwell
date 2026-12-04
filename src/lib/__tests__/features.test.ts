@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { demoBusiness, emptyBusiness } from '../seed';
+import { applyRules, ruleMatches } from '../rules';
+import { postings, profitAndLoss, profitByTag } from '../ledger';
+import { parseOFX } from '../ofx';
+import { fillPaymentLink, invoicePayLink } from '../payments';
+import { round2 } from '../utils';
+import type { Rule, Transaction } from '../types';
+
+const rule = (p: Partial<Rule>): Rule => ({ id: 'r', name: 'r', active: true, op: 'contains', value: 'uber', direction: 'any', set: {}, ...p });
+const tx = (p: Partial<Transaction>): Transaction => ({ id: 't', date: '2026-03-01', description: 'UBER TRIP 123', accountId: 'acc_checking', amount: -25, reviewed: false, ...p });
+
+describe('auto-update rules', () => {
+  it('matches by text, direction, account and amount range', () => {
+    expect(ruleMatches(rule({}), tx({}))).toBe(true);
+    expect(ruleMatches(rule({ op: 'startsWith', value: 'trip' }), tx({}))).toBe(false);
+    expect(ruleMatches(rule({ op: 'equals', value: 'uber trip 123' }), tx({}))).toBe(true);
+    expect(ruleMatches(rule({ direction: 'in' }), tx({}))).toBe(false);
+    expect(ruleMatches(rule({ accountId: 'acc_card' }), tx({}))).toBe(false);
+    expect(ruleMatches(rule({ minAmount: 30 }), tx({}))).toBe(false);
+    expect(ruleMatches(rule({ maxAmount: 20 }), tx({}))).toBe(false);
+    expect(ruleMatches(rule({ active: false }), tx({}))).toBe(false);
+  });
+
+  it('applies only the first matching rule and merges tags', () => {
+    const d = emptyBusiness();
+    d.rules.push(rule({ id: 'a', set: { categoryId: 'acc_travel', tagIds: ['x'], reviewed: true } }), rule({ id: 'b', set: { categoryId: 'other' } }));
+    const t = tx({ tagIds: ['y'] });
+    expect(applyRules(d, t)).toBe(true);
+    expect(t.categoryId).toBe('acc_travel');
+    expect(t.ruleId).toBe('a');
+    expect(t.reviewed).toBe(true);
+    expect(t.tagIds?.sort()).toEqual(['x', 'y']);
+    expect(applyRules(d, tx({ description: 'coffee' }))).toBe(false);
+  });
+});
+
+describe('profit by tag', () => {
+  it('untagged plus tagged rows add up to total profit when no item has two tags', () => {
+    const d = demoBusiness();
+    const from = '1970-01-01', to = '2999-12-31';
+    const multi = postings(d).some((p) => (p.tagIds?.length || 0) > 1);
+    const rows = profitByTag(d, from, to);
+    expect(rows.find((r) => r.id === '__untagged')).toBeTruthy();
+    if (!multi) expect(round2(rows.reduce((s, r) => s + r.profit, 0))).toBeCloseTo(profitAndLoss(d, from, to).net, 2);
+    expect(rows.some((r) => r.id !== '__untagged' && (r.income || r.expense))).toBe(true);
+  });
+});
+
+describe('OFX import', () => {
+  it('reads SGML-style statements', () => {
+    const ofx = `OFXHEADER:100
+<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST>
+<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20260305120000<TRNAMT>-42.50<FITID>A1<NAME>Coffee &amp; Co
+</STMTTRN>
+<STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20260306<TRNAMT>1200.00<FITID>A2<MEMO>Client deposit
+</STMTTRN>
+</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+    expect(parseOFX(ofx)).toEqual([
+      { date: '2026-03-05', description: 'Coffee & Co', amount: -42.5, fitid: 'A1' },
+      { date: '2026-03-06', description: 'Client deposit', amount: 1200, fitid: 'A2' },
+    ]);
+  });
+});
+
+describe('payment links', () => {
+  it('fills placeholders and respects the on/off switch', () => {
+    expect(fillPaymentLink('https://pay.example/x?a={amount}&ref={invoice}', 12.5, 'INV 7')).toBe('https://pay.example/x?a=12.50&ref=INV%207');
+    const s = emptyBusiness().settings;
+    expect(invoicePayLink({ ...s, paymentLink: 'https://p.example', paymentsEnabled: false }, 10, '1')).toBeUndefined();
+    expect(invoicePayLink({ ...s, paymentLink: 'https://p.example', paymentsEnabled: true }, 10, '1')).toBe('https://p.example');
+  });
+});

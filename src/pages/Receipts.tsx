@@ -29,6 +29,7 @@ export function Receipts() {
   const posted = d.receipts.filter((r) => r.transactionId);
   const list = (tab === 'pending' ? pending : posted).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
 
+  const [drag, setDrag] = useState(false);
   const upload = async (files: FileList | null) => {
     if (!files?.length) return;
     const created: Receipt[] = [];
@@ -70,6 +71,39 @@ export function Receipts() {
           </>
         }
       />
+      <div
+        className={`dropzone mb ${drag ? 'over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDrag(true);
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDrag(false);
+          upload(e.dataTransfer.files);
+        }}
+      >
+        <div className="grid cols-3">
+          <label className="drop-opt">
+            <span className="big">📱</span>
+            <strong>Scan with your phone</strong>
+            <span className="muted small">Open Ledgerwell on your phone and tap here to use the camera.</span>
+            <input type="file" accept="image/*" capture="environment" hidden onChange={(e) => upload(e.target.files)} />
+          </label>
+          <label className="drop-opt">
+            <span className="big">⬆</span>
+            <strong>Upload from your computer</strong>
+            <span className="muted small">Drag and drop receipt images or PDFs here, or click to choose files.</span>
+            <input type="file" accept="image/*,application/pdf" multiple hidden onChange={(e) => upload(e.target.files)} />
+          </label>
+          <div className="drop-opt">
+            <span className="big">✉</span>
+            <strong>Forward by email</strong>
+            <span className="muted small">Not available: Ledgerwell runs on your device without a mail server. Save the attachment and upload it here instead.</span>
+          </div>
+        </div>
+      </div>
       <Tabs
         value={tab}
         onChange={setTab}

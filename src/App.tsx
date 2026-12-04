@@ -17,6 +17,9 @@ import { Employees, PayrollHistory, PayrollRunView, RunPayroll } from './pages/P
 import { ReportView, ReportsIndex } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { Empty } from './components/ui';
+import { Tags } from './pages/Tags';
+import { Banking } from './pages/Banking';
+import { Checkouts, PaymentsSetup } from './pages/Payments';
 
 export default function App() {
   const hydrated = useStore((s) => s.hydrated);
@@ -37,6 +40,8 @@ export default function App() {
           <Route path="sales/recurring" element={<RecurringList />} />
           <Route path="sales/recurring/new" element={<RecurringEditor />} />
           <Route path="sales/recurring/:id" element={<RecurringEditor />} />
+          <Route path="sales/payments-setup" element={<PaymentsSetup />} />
+          <Route path="sales/checkouts" element={<Checkouts />} />
           <Route path="sales/statements" element={<Statements />} />
           <Route path="sales/customers" element={<ContactsPage kind="customers" />} />
           <Route path="sales/customers/:id" element={<ContactDetail kind="customers" />} />
@@ -52,6 +57,8 @@ export default function App() {
           <Route path="accounting/transactions" element={<Transactions />} />
           <Route path="accounting/reconciliation" element={<ReconciliationList />} />
           <Route path="accounting/reconciliation/:id" element={<ReconciliationDetail />} />
+          <Route path="accounting/tags" element={<Tags />} />
+          <Route path="banking" element={<Banking />} />
           <Route path="accounting/chart-of-accounts" element={<ChartOfAccounts />} />
           <Route path="payroll/run" element={<RunPayroll />} />
           <Route path="payroll/employees" element={<Employees />} />

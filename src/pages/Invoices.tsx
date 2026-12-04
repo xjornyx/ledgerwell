@@ -1,16 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
-import type { Invoice, Payment } from '../lib/types';
+import type { BizData, Invoice, Payment } from '../lib/types';
 import { invoiceInfo, type InvoiceDisplayStatus } from '../lib/ledger';
 import { addDays, daysBetween, download, fmtDate, money, round2, toCSV, today, uid } from '../lib/utils';
-import { Badge, Empty, Field, Menu, PageHeader, SearchInput, Tabs, confirmAction, statusTone, toast } from '../components/ui';
+import { Badge, Empty, Field, Menu, PageHeader, SearchInput, TagPicker, Tabs, confirmAction, statusTone, toast } from '../components/ui';
 import { LineItemsEditor, newLine } from '../components/LineItems';
 import { DocPreview } from '../components/DocPreview';
 import { PaymentModal } from '../components/PaymentModal';
 import { ContactForm } from './Contacts';
+import { invoicePayLink } from '../lib/payments';
 
 type Tab = 'unpaid' | 'draft' | 'all';
+
+/** Opens the user's email app with a reminder and records when it was sent. */
+export function sendReminder(d: BizData, inv: Invoice, upsert: (k: 'invoices', i: Invoice) => void) {
+  const info = invoiceInfo(inv, d.taxes);
+  const cust = d.customers.find((c) => c.id === inv.customerId);
+  const link = invoicePayLink(d.settings, info.due, inv.number);
+  const overdue = info.status === 'Overdue';
+  const subject = `Reminder: ${d.settings.invoiceTitle} ${inv.number} ${overdue ? 'is overdue' : 'is due soon'}`;
+  const body = `Hi ${cust?.contactName || cust?.name || ''},\n\nThis is a friendly reminder that invoice ${inv.number} for ${money(info.due)} ${overdue ? 'was' : 'is'} due on ${fmtDate(inv.dueDate)}.${link ? `\n\nPay online: ${link}` : ''}${d.settings.paymentInstructions ? `\n\n${d.settings.paymentInstructions}` : ''}\n\nThank you,\n${d.settings.name}`;
+  window.location.href = `mailto:${cust?.email || ''}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  upsert('invoices', { ...inv, lastReminderAt: today() });
+  toast('Reminder opened in your email app');
+}
 
 export function InvoiceList() {
   const d = useBiz();
@@ -21,6 +35,8 @@ export function InvoiceList() {
   const [status, setStatus] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [sortDue, setSortDue] = useState<'asc' | 'desc' | null>(null);
+  const upsertInv = useStore((s) => s.upsert);
 
   const rows = useMemo(
     () =>
@@ -32,6 +48,16 @@ export function InvoiceList() {
   const unpaid = rows.filter((r) => !['Paid', 'Draft', 'Void'].includes(r.info.status));
   const drafts = rows.filter((r) => r.info.status === 'Draft');
   const base = tab === 'unpaid' ? unpaid : tab === 'draft' ? drafts : rows;
+  // "1 of 3": position of this invoice among the customer's unpaid invoices (oldest first)
+  const unpaidRank = new Map<string, string>();
+  const byCust = new Map<string, typeof unpaid>();
+  for (const r of unpaid) byCust.set(r.i.customerId, [...(byCust.get(r.i.customerId) || []), r]);
+  for (const arr of byCust.values()) {
+    if (arr.length < 2) continue;
+    const sorted = [...arr].sort((a, b) => (a.i.dueDate < b.i.dueDate ? -1 : 1));
+    sorted.forEach((r, k) => unpaidRank.set(r.i.id, `${k + 1} of ${arr.length}`));
+  }
+  const filtersActive = [customer, status, from, to].filter(Boolean).length;
   const list = base.filter(
     (r) =>
       (!customer || r.i.customerId === customer) &&
@@ -40,6 +66,7 @@ export function InvoiceList() {
       (!to || r.i.date <= to) &&
       (r.i.number + ' ' + r.cust).toLowerCase().includes(q.toLowerCase()),
   );
+  if (sortDue) list.sort((a, b) => (a.i.dueDate < b.i.dueDate ? -1 : a.i.dueDate > b.i.dueDate ? 1 : 0) * (sortDue === 'asc' ? 1 : -1));
 
   const overdue = round2(unpaid.filter((r) => r.info.status === 'Overdue').reduce((s, r) => s + r.info.due, 0));
   const due30 = round2(unpaid.filter((r) => r.info.status !== 'Overdue' && daysBetween(today(), r.i.dueDate) <= 30).reduce((s, r) => s + r.info.due, 0));
@@ -121,6 +148,25 @@ export function InvoiceList() {
           <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
         </Field>
         <SearchInput value={q} onChange={setQ} placeholder="Search invoice # or customer" />
+        <span className="muted small">
+          <Badge tone={filtersActive ? 'brand' : undefined}>{filtersActive}</Badge> active filters
+          {filtersActive > 0 && (
+            <>
+              {' · '}
+              <button
+                className="linkbtn"
+                onClick={() => {
+                  setCustomer('');
+                  setStatus('');
+                  setFrom('');
+                  setTo('');
+                }}
+              >
+                Clear
+              </button>
+            </>
+          )}
+        </span>
       </div>
       <Tabs
         value={tab}
@@ -140,12 +186,17 @@ export function InvoiceList() {
               <thead>
                 <tr>
                   <th>Status</th>
-                  <th className="hide-sm">Due</th>
+                  <th className="hide-sm">
+                    <button className="linkbtn" style={{ color: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit', fontSize: 'inherit' }} onClick={() => setSortDue(sortDue === 'asc' ? 'desc' : 'asc')}>
+                      Due {sortDue === 'asc' ? '▲' : sortDue === 'desc' ? '▼' : '↕'}
+                    </button>
+                  </th>
                   <th className="hide-sm">Date</th>
                   <th>Number</th>
                   <th>Customer</th>
+                  <th className="hide-sm" title="Position among this customer's unpaid invoices">Unpaid by customer</th>
                   <th className="r">Amount due</th>
-                  <th />
+                  <th className="r">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -160,11 +211,29 @@ export function InvoiceList() {
                     <td className="hide-sm nowrap">{fmtDate(i.date)}</td>
                     <td>{i.number}</td>
                     <td>{cust}</td>
+                    <td className="hide-sm muted">{unpaidRank.get(i.id) || ''}</td>
                     <td className="r strong nowrap">
                       {money(info.due)}
                       {info.due !== info.totals.total && <div className="muted small">of {money(info.totals.total)}</div>}
                     </td>
-                    <td className="r">
+                    <td className="r nowrap" onClick={(e) => e.stopPropagation()}>
+                      {info.status === 'Draft' ? (
+                        <button className="linkbtn" onClick={() => nav(`/sales/invoices/${i.id}`)}>
+                          Approve
+                        </button>
+                      ) : info.status === 'Unsent' ? (
+                        <button className="linkbtn" onClick={() => nav(`/sales/invoices/${i.id}`)}>
+                          Send
+                        </button>
+                      ) : info.due > 0 && info.status !== 'Void' ? (
+                        <button className="linkbtn" onClick={() => sendReminder(d, i, upsertInv)} title={i.lastReminderAt ? `Last reminder ${fmtDate(i.lastReminderAt)}` : undefined}>
+                          Send reminder
+                        </button>
+                      ) : (
+                        <button className="linkbtn" onClick={() => nav(`/sales/invoices/${i.id}`)}>
+                          View
+                        </button>
+                      )}{' '}
                       <InvoiceRowMenu id={i.id} />
                     </td>
                   </tr>
@@ -367,6 +436,9 @@ export function InvoiceEditor() {
           <Field label="Footer" className="full">
             <input value={inv.footer || ''} onChange={(e) => set({ footer: e.target.value })} />
           </Field>
+          <Field label="Tags (not shown to customer)" className="full">
+            <TagPicker d={d} value={inv.tagIds} onChange={(tagIds) => set({ tagIds })} />
+          </Field>
         </div>
       </div>
       {showCustomer && <ContactForm kind="customers" onClose={() => setShowCustomer(false)} onSaved={(c) => set({ customerId: c.id })} />}
@@ -395,16 +467,13 @@ export function InvoiceView() {
 
   const send = () => {
     const subject = `${d.settings.invoiceTitle} ${inv.number} from ${d.settings.name}`;
-    const body = `Hi ${cust?.contactName || cust?.name || ''},\n\nHere is ${d.settings.invoiceTitle.toLowerCase()} ${inv.number} for ${money(info.totals.total)}, due ${fmtDate(inv.dueDate)}.\nAmount due: ${money(info.due)}\n\n${inv.notes || ''}\n\nThank you,\n${d.settings.name}`;
+    const link = invoicePayLink(d.settings, info.due, inv.number);
+    const body = `Hi ${cust?.contactName || cust?.name || ''},\n\nHere is ${d.settings.invoiceTitle.toLowerCase()} ${inv.number} for ${money(info.totals.total)}, due ${fmtDate(inv.dueDate)}.\nAmount due: ${money(info.due)}\n${link ? `\nPay online: ${link}\n` : ''}${d.settings.paymentInstructions ? `\n${d.settings.paymentInstructions}\n` : ''}\n${inv.notes || ''}\n\nThank you,\n${d.settings.name}`;
     window.location.href = `mailto:${cust?.email || ''}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     upsert('invoices', { ...inv, status: inv.status === 'draft' || inv.status === 'unsent' ? 'sent' : inv.status, sentAt: inv.sentAt || today() });
     toast('Invoice marked as sent');
   };
-  const remind = () => {
-    const subject = `Reminder: ${d.settings.invoiceTitle} ${inv.number} is ${info.status === 'Overdue' ? 'overdue' : 'due soon'}`;
-    const body = `Hi ${cust?.contactName || cust?.name || ''},\n\nThis is a friendly reminder that invoice ${inv.number} for ${money(info.due)} was due on ${fmtDate(inv.dueDate)}.\n\nThank you,\n${d.settings.name}`;
-    window.location.href = `mailto:${cust?.email || ''}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  };
+  const remind = () => sendReminder(d, inv, upsert);
 
   const step = (n: number, title: string, body: React.ReactNode, done: boolean) => (
     <div className="card card-pad row between wrap" style={{ gap: 14 }}>

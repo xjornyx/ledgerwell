@@ -120,6 +120,10 @@ export function defaultSettings(name = 'My Business'): BusinessSettings {
     template: 'contemporary',
     showItemDescription: true,
     lateReminders: true,
+    paymentsEnabled: false,
+    paymentInstructions: '',
+    acceptedMethods: ['Bank transfer', 'Check'],
+    hiddenWidgets: [],
   };
 }
 
@@ -142,7 +146,19 @@ export function emptyBusiness(name = 'My Business'): BizData {
     employees: [],
     payrollRuns: [],
     reconciliations: [],
+    tags: [],
+    rules: [],
+    checkouts: [],
   };
+}
+
+/** Fill in fields added in later versions so older saved data keeps working. */
+export function normalizeBusiness(b: BizData): BizData {
+  const base = emptyBusiness();
+  const rec = b as unknown as Record<string, unknown>;
+  for (const k of Object.keys(base) as (keyof BizData)[]) if (rec[k] === undefined) rec[k] = structuredClone(base[k]);
+  b.settings = { ...defaultSettings(b.settings?.name), ...b.settings };
+  return b;
 }
 
 /** Builds a business populated with ~12 months of realistic sample activity. */
@@ -302,6 +318,29 @@ export function demoBusiness(): BizData {
     });
     b.payrollRuns.push({ id: uid(), payDate: end, periodStart: startOfMonthISO(end), periodEnd: end, accountId: 'acc_checking', lines, createdAt: end });
   }
+
+  b.accounts.find((x) => x.id === 'acc_checking')!.mask = '•••• 7548';
+  b.accounts.find((x) => x.id === 'acc_checking')!.institution = 'First Community Bank';
+  b.accounts.find((x) => x.id === 'acc_card')!.mask = '•••• 9254';
+  b.accounts.find((x) => x.id === 'acc_card')!.institution = 'First Community Bank';
+  b.vendors[4].contractor = true;
+  b.tags.push(
+    { id: 'tag_brand', name: 'Branding projects', group: 'Project' },
+    { id: 'tag_web', name: 'Web projects', group: 'Project' },
+    { id: 'tag_downtown', name: 'Downtown studio', group: 'Location' },
+  );
+  for (const i of b.invoices) {
+    const pid = i.items[0]?.productId;
+    if (pid === b.products[1].id) i.tagIds = ['tag_brand'];
+    if (pid === b.products[2].id) i.tagIds = ['tag_web'];
+  }
+  for (const x of b.bills) if (x.items[0]?.accountId === 'acc_rent') x.tagIds = ['tag_downtown'];
+  b.rules.push(
+    { id: uid(), name: 'Coffee & meals', active: true, op: 'contains', value: 'coffee', direction: 'out', set: { categoryId: 'acc_meals', reviewed: true } },
+    { id: uid(), name: 'Rideshare', active: true, op: 'contains', value: 'uber', direction: 'out', set: { categoryId: 'acc_travel' } },
+  );
+  b.checkouts.push({ id: uid(), name: 'Design consultation (1 hour)', description: 'Book a one-hour design session.', price: 120, taxIds: [], incomeAccountId: 'acc_services', paymentUrl: '', buttonLabel: 'Pay now', active: true, createdAt: t });
+  s.paymentInstructions = 'Bank transfer: First Community Bank, routing 000000000, account 0000007548.\nChecks payable to Northwind Studio.';
 
   // estimates & recurring
   b.estimates.push({

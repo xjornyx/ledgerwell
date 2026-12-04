@@ -356,3 +356,29 @@ export function confirmAction(msg: string) {
 export function SearchInput({ value, onChange, placeholder = 'Search' }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   return <input type="search" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} style={{ maxWidth: 260 }} />;
 }
+
+export function TagPicker({ d, value, onChange }: { d: BizData; value?: string[]; onChange: (ids: string[]) => void }) {
+  const v = value || [];
+  const tags = d.tags.filter((t) => !t.archived || v.includes(t.id));
+  if (!tags.length) return <span className="muted small">No tags yet — create them in Accounting → Tags.</span>;
+  return (
+    <div className="row wrap" style={{ gap: 6 }}>
+      {tags.map((t) => {
+        const on = v.includes(t.id);
+        return (
+          <button
+            type="button"
+            key={t.id}
+            className={`chip ${on ? 'on' : ''}`}
+            aria-pressed={on}
+            onClick={() => onChange(on ? v.filter((x) => x !== t.id) : [...v, t.id])}
+          >
+            {on ? '✓ ' : '+ '}
+            {t.group ? `${t.group}: ` : ''}
+            {t.name}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

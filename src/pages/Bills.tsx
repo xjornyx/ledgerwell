@@ -4,7 +4,7 @@ import { useBiz, useStore } from '../lib/store';
 import type { Bill, Payment } from '../lib/types';
 import { billInfo } from '../lib/ledger';
 import { addDays, download, fmtDate, lineAmount, money, round2, toCSV, today, uid } from '../lib/utils';
-import { Badge, Empty, Field, Menu, PageHeader, SearchInput, Tabs, confirmAction, statusTone, toast } from '../components/ui';
+import { Badge, Empty, Field, Menu, PageHeader, SearchInput, TagPicker, Tabs, confirmAction, statusTone, toast } from '../components/ui';
 import { LineItemsEditor, TotalsBlock, newLine } from '../components/LineItems';
 import { PaymentModal } from '../components/PaymentModal';
 import { ContactForm } from './Contacts';
@@ -216,6 +216,9 @@ export function BillEditor() {
         <LineItemsEditor d={d} items={b.items} onChange={(items) => set({ items })} mode="buy" />
         <Field label="Notes">
           <textarea value={b.notes || ''} onChange={(e) => set({ notes: e.target.value })} />
+        </Field>
+        <Field label="Tags">
+          <TagPicker d={d} value={b.tagIds} onChange={(tagIds) => set({ tagIds })} />
         </Field>
       </div>
       {showVendor && <ContactForm kind="vendors" onClose={() => setShowVendor(false)} onSaved={(v) => set({ vendorId: v.id })} />}

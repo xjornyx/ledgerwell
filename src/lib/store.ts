@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import { get as idbGet, set as idbSet, del as idbDel } from 'idb-keyval';
 import type { BizData, BusinessSettings, CollectionKey, ItemOf } from './types';
-import { demoBusiness, emptyBusiness } from './seed';
+import { demoBusiness, emptyBusiness, normalizeBusiness } from './seed';
 import { addDays, nextOccurrence, today, uid } from './utils';
 
 const idbStorage: StateStorage = {
@@ -51,8 +51,9 @@ export const useStore = create<State>()(
           if (!list.length) list = [emptyBusiness()];
           return { businesses: list, currentId: s.currentId === id ? list[0].id : s.currentId };
         }),
-      replaceBusiness: (b) =>
+      replaceBusiness: (raw) =>
         set((s) => {
+          const b = normalizeBusiness(raw);
           const exists = s.businesses.some((x) => x.id === b.id);
           return {
             businesses: exists ? s.businesses.map((x) => (x.id === b.id ? b : x)) : [...s.businesses, b],
@@ -116,6 +117,11 @@ export const useStore = create<State>()(
       name: 'ledgerwell-v1',
       storage: createJSONStorage(() => idbStorage),
       partialize: (s) => ({ businesses: s.businesses, currentId: s.currentId }),
+      merge: (persisted, current) => {
+        const p = persisted as Partial<State> | undefined;
+        if (!p?.businesses?.length) return current;
+        return { ...current, ...p, businesses: p.businesses.map(normalizeBusiness) };
+      },
       onRehydrateStorage: () => () => {
         useStore.setState({ hydrated: true });
       },

@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
 import type { Contact } from '../lib/types';
 import { billInfo, invoiceInfo, invoiceIsPosted } from '../lib/ledger';
-import { fmtDate, formatAddress, money, round2, uid } from '../lib/utils';
+import { download, fmtDate, formatAddress, money, parseCSV, round2, toCSV, uid } from '../lib/utils';
 import { AddressFields, Badge, Empty, Field, Menu, Modal, PageHeader, SearchInput, confirmAction, statusTone, toast } from '../components/ui';
 
 type Kind = 'customers' | 'vendors';
@@ -59,6 +59,11 @@ export function ContactForm({ kind, initial, onClose, onSaved }: { kind: Kind; i
         <Field label="Notes" className="full">
           <textarea value={c.notes || ''} onChange={set('notes')} />
         </Field>
+        {kind === 'vendors' && (
+          <label className="check full">
+            <input type="checkbox" checked={!!c.contractor} onChange={(e) => setC({ ...c, contractor: e.target.checked })} /> Independent contractor (needs a 1099 form)
+          </label>
+        )}
       </div>
     </Modal>
   );
@@ -71,7 +76,17 @@ export function ContactsPage({ kind }: { kind: Kind }) {
   const nav = useNavigate();
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState<Contact | null | undefined>(undefined);
+  const [sp, setSp] = useSearchParams();
+  useEffect(() => {
+    if (sp.get('new')) {
+      setEdit(null);
+      setSp({}, { replace: true });
+    }
+  }, [sp, setSp]);
   const [showArchived, setShowArchived] = useState(false);
+  const [sort, setSort] = useState<'name' | 'nameDesc' | 'balance'>('name');
+  const [filter, setFilter] = useState<'' | 'balance' | 'overdue' | 'contractor'>('');
+  const [importing, setImporting] = useState(false);
   const label = kind === 'customers' ? 'Customers' : 'Vendors';
   const base = kind === 'customers' ? '/sales/customers' : '/purchases/vendors';
 
@@ -97,7 +112,23 @@ export function ContactsPage({ kind }: { kind: Kind }) {
     return m;
   }, [d, kind]);
 
-  const list = d[kind].filter((c) => (showArchived || !c.archived) && (c.name + ' ' + (c.email || '') + ' ' + (c.contactName || '')).toLowerCase().includes(q.toLowerCase()));
+  const list = d[kind]
+    .filter(
+      (c) =>
+        (showArchived || !c.archived) &&
+        (!filter || (filter === 'balance' ? (balances.get(c.id)?.due || 0) > 0 : filter === 'overdue' ? (balances.get(c.id)?.overdue || 0) > 0 : !!c.contractor)) &&
+        (c.name + ' ' + (c.email || '') + ' ' + (c.contactName || '') + ' ' + (c.phone || '')).toLowerCase().includes(q.toLowerCase()),
+    )
+    .sort((a, b) => (sort === 'balance' ? (balances.get(b.id)?.due || 0) - (balances.get(a.id)?.due || 0) : a.name.localeCompare(b.name) * (sort === 'nameDesc' ? -1 : 1)));
+  const exportCsv = () =>
+    download(
+      `${kind}.csv`,
+      toCSV([
+        ['Name', 'Contact', 'Email', 'Phone', 'Website', 'Address 1', 'Address 2', 'City', 'State', 'Postal code', 'Country', 'Account number', 'Notes'],
+        ...d[kind].map((c) => [c.name, c.contactName || '', c.email || '', c.phone || '', c.website || '', c.address?.line1 || '', c.address?.line2 || '', c.address?.city || '', c.address?.region || '', c.address?.postal || '', c.address?.country || '', c.accountNumber || '', c.notes || '']),
+      ]),
+      'text/csv',
+    );
 
   return (
     <div>
@@ -110,6 +141,13 @@ export function ContactsPage({ kind }: { kind: Kind }) {
                 Customer statements
               </button>
             )}
+            <Menu
+              label="Import or export ▾"
+              items={[
+                { label: `Import ${label.toLowerCase()} from CSV`, onClick: () => setImporting(true) },
+                { label: `Export ${label.toLowerCase()} to CSV`, onClick: exportCsv },
+              ]}
+            />
             <button className="btn primary" onClick={() => setEdit(null)}>
               Add a {kind === 'customers' ? 'customer' : 'vendor'}
             </button>
@@ -118,6 +156,17 @@ export function ContactsPage({ kind }: { kind: Kind }) {
       />
       <div className="toolbar">
         <SearchInput value={q} onChange={setQ} placeholder={`Search ${label.toLowerCase()}`} />
+        <select aria-label="Sort" style={{ width: 'auto' }} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+          <option value="name">Sort: Name A–Z</option>
+          <option value="nameDesc">Sort: Name Z–A</option>
+          <option value="balance">Sort: Highest balance</option>
+        </select>
+        <select aria-label="Filter" style={{ width: 'auto' }} value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+          <option value="">Filter: All</option>
+          <option value="balance">With a balance</option>
+          <option value="overdue">Overdue</option>
+          {kind === 'vendors' && <option value="contractor">Contractors (1099)</option>}
+        </select>
         <label className="check">
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived
         </label>
@@ -145,7 +194,7 @@ export function ContactsPage({ kind }: { kind: Kind }) {
                       <td>
                         <div className="strong">{c.name}</div>
                         {c.contactName && <div className="muted small">{c.contactName}</div>}
-                        {c.archived && <Badge>Archived</Badge>}
+                        {c.archived && <Badge>Archived</Badge>} {c.contractor && <Badge tone="info">1099 contractor</Badge>}
                       </td>
                       <td className="hide-sm">{c.email}</td>
                       <td className="hide-sm">{c.phone}</td>
@@ -182,7 +231,98 @@ export function ContactsPage({ kind }: { kind: Kind }) {
         )}
       </div>
       {edit !== undefined && <ContactForm kind={kind} initial={edit ?? undefined} onClose={() => setEdit(undefined)} />}
+      {importing && <ContactImport kind={kind} onClose={() => setImporting(false)} />}
     </div>
+  );
+}
+
+function ContactImport({ kind, onClose }: { kind: Kind; onClose: () => void }) {
+  const d = useBiz();
+  const mutate = useStore((s) => s.mutate);
+  const [rows, setRows] = useState<string[][]>([]);
+  const head = (rows[0] || []).map((h) => h.toLowerCase().trim());
+  const col = (...keys: string[]) => head.findIndex((h) => keys.some((k) => h === k || h.includes(k)));
+  const idx = {
+    name: col('customer name', 'vendor name', 'company', 'name'),
+    contact: col('contact', 'first name'),
+    email: col('email'),
+    phone: col('phone', 'mobile'),
+    website: col('website'),
+    line1: col('address 1', 'address line 1', 'address1', 'street', 'address'),
+    line2: col('address 2', 'address line 2', 'address2'),
+    city: col('city'),
+    region: col('state', 'province', 'region'),
+    postal: col('postal', 'zip'),
+    country: col('country'),
+    acct: col('account number'),
+  };
+  const get = (r: string[], i: number) => (i >= 0 ? (r[i] || '').trim() : '');
+  const data = rows.slice(1).filter((r) => get(r, idx.name));
+  const existing = new Set(d[kind].map((c) => c.name.toLowerCase()));
+  const fresh = data.filter((r) => !existing.has(get(r, idx.name).toLowerCase()));
+  return (
+    <Modal
+      title={`Import ${kind} from CSV`}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn primary"
+            disabled={!fresh.length}
+            onClick={() => {
+              mutate((dd) => {
+                for (const r of fresh)
+                  dd[kind].push({
+                    id: uid(),
+                    name: get(r, idx.name),
+                    contactName: get(r, idx.contact) || undefined,
+                    email: get(r, idx.email) || undefined,
+                    phone: get(r, idx.phone) || undefined,
+                    website: get(r, idx.website) || undefined,
+                    accountNumber: get(r, idx.acct) || undefined,
+                    address: { line1: get(r, idx.line1), line2: get(r, idx.line2), city: get(r, idx.city), region: get(r, idx.region), postal: get(r, idx.postal), country: get(r, idx.country) },
+                  });
+              });
+              toast(`Imported ${fresh.length} ${kind}`);
+              onClose();
+            }}
+          >
+            Import {fresh.length}
+          </button>
+        </>
+      }
+    >
+      <p className="muted">Use a CSV with a header row. Columns named like Name, Email, Phone, Address, City, State, Postal code and Country are detected automatically — for example a customer list exported from another accounting app.</p>
+      <input type="file" accept=".csv,text/csv" onChange={async (e) => e.target.files?.[0] && setRows(parseCSV(await e.target.files[0].text()))} />
+      {rows.length > 0 && (
+        <div className="mt">
+          {idx.name < 0 ? (
+            <div className="alert warn">Couldn't find a “Name” column in this file.</div>
+          ) : (
+            <div className="alert ok">
+              Found {data.length} rows · {fresh.length} new · {data.length - fresh.length} already exist (skipped).
+            </div>
+          )}
+          <div className="table-wrap mt">
+            <table className="t">
+              <tbody>
+                {fresh.slice(0, 6).map((r, k) => (
+                  <tr key={k}>
+                    <td>{get(r, idx.name)}</td>
+                    <td>{get(r, idx.email)}</td>
+                    <td>{get(r, idx.phone)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }
 

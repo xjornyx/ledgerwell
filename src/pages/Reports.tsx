@@ -13,6 +13,7 @@ import {
   displayBalance,
   incomeByContact,
   profitAndLoss,
+  profitByTag,
   salesTaxReport,
   sourceLink,
   type Section,
@@ -24,6 +25,7 @@ const REPORTS: { key: string; title: string; desc: string; group: string }[] = [
   { key: 'profit-and-loss', title: 'Profit & Loss (Income Statement)', desc: 'Shows your income, expenses, and net profit over a period.', group: 'Financial Statements' },
   { key: 'balance-sheet', title: 'Balance Sheet', desc: 'Snapshot of what you own (assets), owe (liabilities) and equity on a date.', group: 'Financial Statements' },
   { key: 'cash-flow', title: 'Cash Flow', desc: 'Cash coming in and going out, by operating, investing and financing activity.', group: 'Financial Statements' },
+  { key: 'profit-by-tag', title: 'Profit & Loss by Tag', desc: 'Income, expenses and profit for each tag (project, location, department…).', group: 'Financial Statements' },
   { key: 'sales-tax', title: 'Sales Tax Report', desc: 'Tax collected on sales and paid on purchases, and the net you owe.', group: 'Taxes' },
   { key: 'income-by-customer', title: 'Income by Customer', desc: 'Sales and payments received from each customer.', group: 'Customers' },
   { key: 'aged-receivables', title: 'Aged Receivables', desc: 'Unpaid and overdue invoices, grouped by how late they are.', group: 'Customers' },
@@ -190,6 +192,38 @@ export function ReportView() {
         <Empty title="No sales taxes set up" action={<Link to="/settings?tab=taxes">Add a sales tax</Link>} />
       );
       csv = [['Tax', 'Sales', 'Collected', 'Purchases', 'Paid', 'Net'], ...rows.map((r) => [r.tax.name, r.sales, r.collected, r.purchases, r.paidOnPurchases, r.net])];
+      break;
+    }
+    case 'profit-by-tag': {
+      const rows = profitByTag(d, from, to);
+      body = (
+        <div className="table-wrap">
+          <table className="t">
+            <thead>
+              <tr>
+                <th>Tag</th>
+                <th className="r">Income</th>
+                <th className="r">Expenses</th>
+                <th className="r">Net profit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    {r.id === '__untagged' ? <span className="muted">{r.name}</span> : <Link to={`/accounting/transactions?tag=${r.id}`}>{r.group ? `${r.group}: ` : ''}{r.name}</Link>}
+                  </td>
+                  <td className="r">{money(r.income)}</td>
+                  <td className="r">{money(r.expense)}</td>
+                  <td className="r strong">{money(r.profit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small" style={{ padding: "10px 14px", margin: 0 }}>A transaction with several tags counts fully under each of them, so tag rows can add up to more than your total profit.</p>
+        </div>
+      );
+      csv = [['Tag', 'Group', 'Income', 'Expenses', 'Net profit'], ...rows.map((r) => [r.name, r.group || '', r.income, r.expense, r.profit])];
       break;
     }
     case 'income-by-customer':

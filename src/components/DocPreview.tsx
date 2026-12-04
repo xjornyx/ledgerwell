@@ -1,5 +1,6 @@
 import type { BizData, LineItem, Payment } from '../lib/types';
-import { fmtDate, formatAddress, lineAmount, money } from '../lib/utils';
+import { calcTotals, fmtDate, formatAddress, lineAmount, money, sumPayments } from '../lib/utils';
+import { invoicePayLink } from '../lib/payments';
 import { TotalsBlock } from './LineItems';
 
 export function DocPreview({
@@ -129,6 +130,27 @@ export function DocPreview({
       <div className="mt" style={{ display: 'flex' }}>
         <TotalsBlock d={d} items={items} discount={discount} payments={kind === 'invoice' ? payments || [] : undefined} />
       </div>
+      {kind === 'invoice' && !paid && (() => {
+        const due = calcTotals(items, d.taxes, discount).total - sumPayments(payments || []);
+        const link = invoicePayLink(s, due, number);
+        if (!link && !s.paymentInstructions) return null;
+        return (
+          <div className="mt" style={{ border: '1px solid #e5e5e5', borderRadius: 8, padding: 14 }}>
+            <div className="row between wrap">
+              <div>
+                <div className="strong small">How to pay</div>
+                {s.acceptedMethods?.length ? <div className="muted small">We accept: {s.acceptedMethods.join(', ')}</div> : null}
+              </div>
+              {link && due > 0 && (
+                <a className="btn primary" href={link} target="_blank" rel="noreferrer" style={{ background: accent, borderColor: accent }}>
+                  Pay {money(due)} now
+                </a>
+              )}
+            </div>
+            {s.paymentInstructions && <div className="small mt-s" style={{ whiteSpace: 'pre-wrap' }}>{s.paymentInstructions}</div>}
+          </div>
+        );
+      })()}
       {notes && (
         <div className="mt">
           <div className="strong small">Notes / Terms</div>

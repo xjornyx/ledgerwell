@@ -1,15 +1,33 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { useBiz } from '../lib/store';
+import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useBiz, useStore } from '../lib/store';
 import { billInfo, displayBalance, invoiceInfo, invoiceIsPosted, monthlySeries, postings, profitAndLoss, rawBalance } from '../lib/ledger';
 import { addMonths, daysBetween, fiscalYearRange, money, parseISO, round2, today } from '../lib/utils';
-import { Badge, PageHeader } from '../components/ui';
+import { Badge, Modal, PageHeader } from '../components/ui';
 
 // Categorical slots 1 & 2 from the validated reference palette (money in / money out).
 const SERIES_IN = '#257de0';
 const SERIES_OUT = '#f47230';
 const SEQ = '#257de0';
+// Derived "net change" line: neutral ink so it reads as a summary of the two series, not a third category.
+const SERIES_NET = '#3b4a57';
+
+const WIDGETS: { key: string; label: string }[] = [
+  { key: 'actions', label: 'Quick actions & to-dos' },
+  { key: 'stats', label: 'Key numbers' },
+  { key: 'charts', label: 'Cash flow and profit & loss charts' },
+  { key: 'overdue', label: 'Overdue invoices and bills' },
+  { key: 'owing', label: 'Payable and owing' },
+  { key: 'banks', label: 'Bank accounts' },
+  { key: 'expenses', label: 'Expense breakdown' },
+  { key: 'netincome', label: 'Net income' },
+];
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
 
 const monthShort = (key: string) => parseISO(key + '-01').toLocaleDateString(undefined, { month: 'short' });
 const compact = (n: number) => new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
@@ -68,8 +86,14 @@ export default function Dashboard() {
   const d = useBiz();
   const nav = useNavigate();
   const [months, setMonths] = useState(12);
+  const [plMonths, setPlMonths] = useState(12);
+  const [customize, setCustomize] = useState(false);
+  const updateSettings = useStore((s) => s.updateSettings);
+  const hidden = new Set(d.settings.hiddenWidgets || []);
+  const show = (k: string) => !hidden.has(k);
   const t = today();
-  const series = useMemo(() => monthlySeries(d, months), [d, months]);
+  const series = useMemo(() => monthlySeries(d, months).map((r) => ({ ...r, net: round2(r.inflow - r.outflow) })), [d, months]);
+  const plSeries = useMemo(() => monthlySeries(d, plMonths), [d, plMonths]);
   const ps = postings(d);
 
   const fy = fiscalYearRange(t, d.settings.fiscalYearStartMonth);
@@ -114,8 +138,20 @@ export default function Dashboard() {
 
   const cashIn = round2(series.reduce((s, r) => s + r.inflow, 0));
   const cashOut = round2(series.reduce((s, r) => s + r.outflow, 0));
-  const plIn = round2(series.reduce((s, r) => s + r.income, 0));
-  const plOut = round2(series.reduce((s, r) => s + r.expense, 0));
+  const plIn = round2(plSeries.reduce((s, r) => s + r.income, 0));
+  const plOut = round2(plSeries.reduce((s, r) => s + r.expense, 0));
+
+  const overdueInv = d.invoices
+    .filter((i) => invoiceIsPosted(i) && i.dueDate < t)
+    .map((i) => ({ i, info: invoiceInfo(i, d.taxes) }))
+    .filter((x) => x.info.due > 0)
+    .sort((a, b) => a.i.dueDate.localeCompare(b.i.dueDate));
+  const overdueBills = d.bills
+    .filter((b) => b.dueDate < t)
+    .map((b) => ({ b, info: billInfo(b, d.taxes) }))
+    .filter((x) => x.info.due > 0)
+    .sort((a, b) => a.b.dueDate.localeCompare(b.b.dueDate));
+  const contactName = (list: { id: string; name: string }[], id: string) => list.find((c) => c.id === id)?.name ?? '—';
 
   const pctChange = (a: number, b: number) => (b === 0 ? null : Math.round(((a - b) / Math.abs(b)) * 100));
   const netChange = pctChange(pl.net, plLast.net);
@@ -123,21 +159,33 @@ export default function Dashboard() {
   return (
     <div>
       <PageHeader
-        title="Dashboard"
-        sub={d.settings.name}
+        title={`${greeting()}!`}
+        sub={`Here's how ${d.settings.name} is doing`}
         actions={
-          <>
-            <button className="btn" onClick={() => nav('/accounting/transactions')}>
-              Add transaction
-            </button>
-            <button className="btn primary" onClick={() => nav('/sales/invoices/new')}>
-              Create invoice
-            </button>
-          </>
+          <button className="btn" onClick={() => setCustomize(true)}>
+            Customize
+          </button>
         }
       />
 
-      {(unreviewed > 0 || drafts > 0 || overdueCount > 0) && (
+      {show('actions') && (
+        <div className="row wrap mb" style={{ gap: 8 }}>
+          <button className="btn" onClick={() => nav('/sales/estimates/new')}>
+            ＋ Create estimate
+          </button>
+          <button className="btn primary" onClick={() => nav('/sales/invoices/new')}>
+            ＋ Create invoice
+          </button>
+          <button className="btn" onClick={() => nav('/accounting/transactions?new=expense')}>
+            ＋ Add transaction
+          </button>
+          <button className="btn" onClick={() => nav('/purchases/bills/new')}>
+            ＋ Add bill
+          </button>
+        </div>
+      )}
+
+      {show('actions') && (unreviewed > 0 || drafts > 0 || overdueCount > 0) && (
         <div className="card card-pad mb">
           <h3>Things you can do</h3>
           <div className="row wrap mt-s" style={{ gap: 8 }}>
@@ -160,6 +208,7 @@ export default function Dashboard() {
         </div>
       )}
 
+      {show('stats') && (
       <div className="grid cols-4 mb">
         <div className="card stat">
           <div className="label">Net profit · this fiscal year</div>
@@ -182,7 +231,9 @@ export default function Dashboard() {
           <div className="hint">{money(round2(ap.overdue))} overdue</div>
         </div>
       </div>
+      )}
 
+      {show('charts') && (
       <div className="grid cols-2 mb">
         <div className="card">
           <div className="card-head">
@@ -200,15 +251,16 @@ export default function Dashboard() {
           </div>
           <div style={{ height: 280, padding: '12px 8px 4px 0' }}>
             <ResponsiveContainer>
-              <BarChart data={series} barGap={2} barCategoryGap="22%">
+              <ComposedChart data={series} barGap={2} barCategoryGap="22%">
                 <CartesianGrid vertical={false} stroke="#eef2f6" />
                 <XAxis dataKey="key" tickFormatter={monthShort} tickLine={false} axisLine={{ stroke: '#e3e8ee' }} tick={{ fontSize: 12, fill: '#7b8794' }} />
                 <YAxis tickFormatter={compact} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#7b8794' }} width={48} />
                 <Tooltip content={<MoneyTooltip />} cursor={{ fill: 'rgba(16,32,43,0.05)' }} />
-                <Legend itemSorter={null} iconType="square" wrapperStyle={{ fontSize: 13, color: '#4a5866' }} />
-                <Bar dataKey="inflow" name="Money in" fill={SERIES_IN} radius={[4, 4, 0, 0]} />
-                <Bar dataKey="outflow" name="Money out" fill={SERIES_OUT} radius={[4, 4, 0, 0]} />
-              </BarChart>
+                <Legend itemSorter={null} wrapperStyle={{ fontSize: 13, color: '#4a5866' }} />
+                <Bar dataKey="inflow" name="Money in" fill={SERIES_IN} radius={[4, 4, 0, 0]} legendType="square" />
+                <Bar dataKey="outflow" name="Money out" fill={SERIES_OUT} radius={[4, 4, 0, 0]} legendType="square" />
+                <Line dataKey="net" name="Net change" stroke={SERIES_NET} strokeWidth={2} dot={{ r: 4, fill: SERIES_NET, stroke: '#fff', strokeWidth: 2 }} activeDot={{ r: 5 }} legendType="line" />
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
@@ -220,13 +272,15 @@ export default function Dashboard() {
                 Income {money(plIn)} · Expenses {money(plOut)} · Profit {money(plIn - plOut)}
               </div>
             </div>
-            <Link to="/reports/profit-and-loss" className="small">
-              Full report
-            </Link>
+            <select style={{ width: 'auto' }} value={plMonths} onChange={(e) => setPlMonths(Number(e.target.value))} aria-label="Profit and loss period">
+              <option value={3}>Last 3 months</option>
+              <option value={6}>Last 6 months</option>
+              <option value={12}>Last 12 months</option>
+            </select>
           </div>
           <div style={{ height: 280, padding: '12px 8px 4px 0' }}>
             <ResponsiveContainer>
-              <BarChart data={series} barGap={2} barCategoryGap="22%">
+              <BarChart data={plSeries} barGap={2} barCategoryGap="22%">
                 <CartesianGrid vertical={false} stroke="#eef2f6" />
                 <XAxis dataKey="key" tickFormatter={monthShort} tickLine={false} axisLine={{ stroke: '#e3e8ee' }} tick={{ fontSize: 12, fill: '#7b8794' }} />
                 <YAxis tickFormatter={compact} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#7b8794' }} width={48} />
@@ -240,7 +294,72 @@ export default function Dashboard() {
         </div>
       </div>
 
+      )}
+
+      {show('overdue') && (
+        <div className="grid cols-2 mb">
+          <div className="card">
+            <div className="card-head">
+              <h3>Overdue invoices</h3>
+              <Link to="/sales/invoices" className="small">
+                View all ({overdueInv.length})
+              </Link>
+            </div>
+            {overdueInv.length === 0 ? (
+              <div className="card-pad muted">Nothing overdue — nice work.</div>
+            ) : (
+              <table className="t">
+                <tbody>
+                  {overdueInv.slice(0, 3).map(({ i, info }) => (
+                    <tr key={i.id} className="click" onClick={() => nav(`/sales/invoices/${i.id}`)}>
+                      <td>
+                        <div className="strong">{contactName(d.customers, i.customerId)}</div>
+                        <div className="muted small">
+                          #{i.number} · <span className="neg">{daysBetween(i.dueDate, t)} days overdue</span>
+                        </div>
+                      </td>
+                      <td className="r strong">{money(info.due)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          <div className="card">
+            <div className="card-head">
+              <h3>Overdue bills</h3>
+              <Link to="/purchases/bills" className="small">
+                View all ({overdueBills.length})
+              </Link>
+            </div>
+            {overdueBills.length === 0 ? (
+              <div className="card-pad muted">No overdue bills.</div>
+            ) : (
+              <table className="t">
+                <tbody>
+                  {overdueBills.slice(0, 3).map(({ b, info }) => (
+                    <tr key={b.id} className="click" onClick={() => nav(`/purchases/bills/${b.id}`)}>
+                      <td>
+                        <div className="strong">{contactName(d.vendors, b.vendorId)}</div>
+                        <div className="muted small">
+                          {b.number ? `#${b.number} · ` : ''}
+                          <span className="neg">{daysBetween(b.dueDate, t)} days overdue</span>
+                        </div>
+                      </td>
+                      <td className="r strong">{money(info.due)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {(show('owing') || show('banks')) && (
       <div className="grid cols-3 mb">
+        {show('owing') && (
+        <>
         <Buckets
           title="Invoices payable to you"
           link="/sales/invoices"
@@ -264,27 +383,36 @@ export default function Dashboard() {
             { label: 'Overdue', value: round2(ap.overdue), tone: 'danger' },
           ]}
         />
+        </>
+        )}
+        {show('banks') && (
         <div className="card">
           <div className="card-head">
-            <h3>Account balances</h3>
-            <Link to="/accounting/chart-of-accounts" className="small">
-              All accounts
+            <h3>Bank accounts</h3>
+            <Link to="/banking" className="small">
+              Manage
             </Link>
           </div>
           <table className="t">
             <tbody>
               {cashAccounts.map((a) => (
                 <tr key={a.id} className="click" onClick={() => nav(`/accounting/transactions?account=${a.id}`)}>
-                  <td>{a.name}</td>
+                  <td>
+                    <div>{a.name}</div>
+                    {(a.institution || a.mask) && <div className="muted small">{[a.institution, a.mask].filter(Boolean).join(' · ')}</div>}
+                  </td>
                   <td className="r strong">{money(displayBalance(a, rawBalance(ps, a.id)))}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        )}
       </div>
+      )}
 
       <div className="grid cols-2">
+        {show('expenses') && (
         <div className="card">
           <div className="card-head">
             <div>
@@ -309,6 +437,8 @@ export default function Dashboard() {
             ))}
           </div>
         </div>
+        )}
+        {show('netincome') && (
         <div className="card">
           <div className="card-head">
             <h3>Net income</h3>
@@ -343,7 +473,30 @@ export default function Dashboard() {
             </tbody>
           </table>
         </div>
+        )}
       </div>
+      {customize && (
+        <Modal title="Customize dashboard" onClose={() => setCustomize(false)} footer={<button className="btn primary" onClick={() => setCustomize(false)}>Done</button>}>
+          <p className="muted">Choose which sections to show. This is saved for this business.</p>
+          <div className="stack">
+            {WIDGETS.map((w) => (
+              <label key={w.key} className="check">
+                <input
+                  type="checkbox"
+                  checked={show(w.key)}
+                  onChange={(e) => {
+                    const next = new Set(hidden);
+                    if (e.target.checked) next.delete(w.key);
+                    else next.add(w.key);
+                    updateSettings({ hiddenWidgets: [...next] });
+                  }}
+                />{' '}
+                {w.label}
+              </label>
+            ))}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
