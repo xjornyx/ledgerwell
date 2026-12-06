@@ -27,3 +27,6 @@ dist-ssr
 undefined/
 shots/
 .taste-skill/
+.claude/settings.local.json
+.impeccable/config.local.json
+.impeccable/hook.cache.json
