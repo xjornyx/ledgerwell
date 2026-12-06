@@ -1,14 +1,51 @@
+/// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+/**
+ * Content Security Policy: the browser may only run this app's own scripts and may only
+ * talk to this site and the configured Supabase project. This blocks injected scripts and
+ * data being sent anywhere else, even if some text slipped past other checks.
+ */
+function csp(supabaseUrl: string | undefined): Plugin {
+  let api = ''
+  if (supabaseUrl) {
+    const u = new URL(supabaseUrl)
+    api = ` ${u.origin} ${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}`
+  }
+  const policy = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    `connect-src 'self'${api}`,
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; ')
+  return {
+    name: 'ledgerwell-csp',
+    apply: 'build',
+    transformIndexHtml: (html) => html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />\n    <meta name="referrer" content="strict-origin-when-cross-origin" />`),
+  }
+}
+
 // base './' lets the same build run from a web server, a phone (Capacitor) or a desktop shell.
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_')
+  return {
   base: './',
   server: { host: true },
   preview: { host: true },
+  // The security suite needs a running Supabase; it has its own config (vitest.security.config.ts).
+  test: { exclude: ['**/node_modules/**', 'security/**'] },
   plugins: [
     react(),
+    csp(env.VITE_SUPABASE_URL),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
@@ -30,4 +67,5 @@ export default defineConfig({
       workbox: { globPatterns: ['**/*.{js,css,html,svg,png}'], maximumFileSizeToCacheInBytes: 4_000_000 },
     }),
   ],
+}
 })

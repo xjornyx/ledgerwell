@@ -1,4 +1,5 @@
-import type { BizData, DocColumns, LineItem, Payment } from '../lib/types';
+import type { BizData, DocColumns, DocTemplate, LineItem, Payment } from '../lib/types';
+import { FONTS, resolveTemplate, safeColor, shows } from '../lib/docTemplates';
 import { calcTotals, fmtDate, formatAddress, lineAmount, money, sumPayments } from '../lib/utils';
 import { invoicePayLink } from '../lib/payments';
 import { TotalsBlock } from './LineItems';
@@ -25,6 +26,8 @@ export function DocPreview({
   deposit,
   onlinePayments,
   refLabel,
+  templateId,
+  template,
 }: {
   d: BizData;
   kind: 'invoice' | 'estimate';
@@ -49,28 +52,40 @@ export function DocPreview({
   onlinePayments?: boolean;
   /** Label for the reference number row (P.O./S.O. on invoices, Customer ref on estimates). */
   refLabel?: string;
+  /** The document's chosen template (empty = business default). */
+  templateId?: string;
+  /** Render with this template instead (used by the template designer's live preview). */
+  template?: DocTemplate;
 }) {
   const s = d.settings;
   const c = d.customers.find((x) => x.id === customerId);
-  const accent = s.accentColor || '#0e7c6b';
+  const t = template ?? resolveTemplate(d, kind, templateId);
+  const accent = safeColor(t.accentColor);
+  const show = (k: Parameters<typeof shows>[1]) => shows(t, k);
+  const cols = columns ?? t.columns;
+  const heading = title || t.title || (kind === 'invoice' ? s.invoiceTitle : s.estimateTitle);
+  const sub = summary ?? t.subheading;
+  const logo = s.logoDataUrl && s.displayLogo !== false ? <img className={`doc-logo ${t.logoSize}`} src={s.logoDataUrl} alt={`${s.name} logo`} /> : <div className="doc-name" style={{ color: t.layout === 'bold' ? '#fff' : accent }}>{s.name}</div>;
   return (
-    <div className={`doc ${s.template}`}>
-      {s.template !== 'classic' && <div className="doc-band" style={{ background: accent }} />}
-      <div className="doc-top">
-        <div>
-          {s.logoDataUrl && s.displayLogo !== false ? <img className="doc-logo" src={s.logoDataUrl} alt={`${s.name} logo`} /> : <div style={{ fontSize: 22, fontWeight: 800, color: accent }}>{s.name}</div>}
-        </div>
-        <div style={{ textAlign: 'right' }}>
-          <div className="doc-title">{(title || (kind === 'invoice' ? s.invoiceTitle : s.estimateTitle)).toUpperCase()}</div>
-          {summary && <div className="muted">{summary}</div>}
+    <div className={`doc ${t.layout} logo-${t.logoPosition}`} style={{ fontFamily: FONTS[t.font]?.stack, ['--accent' as string]: accent }}>
+      {t.layout === 'contemporary' && <div className="doc-band" style={{ background: accent }} />}
+      <div className="doc-top" style={t.layout === 'bold' ? { background: accent } : undefined}>
+        <div className="doc-logo-box">{logo}</div>
+        <div className="doc-head-text">
+          <div className="doc-title">{heading.toUpperCase()}</div>
+          {sub && <div className="muted doc-sub">{sub}</div>}
           <div className="strong mt-s">{s.name}</div>
-          {formatAddress(s.address).map((l) => (
+          {show('businessAddress') && formatAddress(s.address).map((l) => (
             <div key={l}>{l}</div>
           ))}
-          {s.phone && <div>{s.phone}</div>}
-          {s.email && <div>{s.email}</div>}
-          {s.website && <div>{s.website}</div>}
-          {d.taxes
+          {show('businessContact') && (
+            <>
+              {s.phone && <div>{s.phone}</div>}
+              {s.email && <div>{s.email}</div>}
+              {s.website && <div>{s.website}</div>}
+            </>
+          )}
+          {show('taxNumbers') && d.taxes
             .filter((t) => t.showTaxNumber && t.taxNumber && items.some((li) => li.taxIds?.includes(t.id)))
             .map((t) => (
               <div key={t.id} className="small">
@@ -83,28 +98,28 @@ export function DocPreview({
         <div>
           <div className="muted small strong">BILL TO</div>
           <div className="strong">{c?.name ?? '—'}</div>
-          {c?.contactName && <div>{c.contactName}</div>}
-          {formatAddress(c?.address).map((l) => (
+          {show('customerContact') && c?.contactName && <div>{c.contactName}</div>}
+          {show('customerAddress') && formatAddress(c?.address).map((l) => (
             <div key={l}>{l}</div>
           ))}
-          {c?.phone && <div>{c.phone}</div>}
-          {c?.email && <div>{c.email}</div>}
+          {show('customerContact') && c?.phone && <div>{c.phone}</div>}
+          {show('customerContact') && c?.email && <div>{c.email}</div>}
         </div>
         <div>
           <table>
             <tbody>
               <tr>
-                <td>{kind === 'invoice' ? 'Invoice' : 'Estimate'} Number:</td>
+                <td>{kind === 'invoice' ? 'Invoice' : t.title ? `${t.title[0].toUpperCase()}${t.title.slice(1).toLowerCase()}` : 'Estimate'} Number:</td>
                 <td>{number}</td>
               </tr>
-              {poNumber && (
+              {poNumber && show('reference') && (
                 <tr>
                   <td>{refLabel || 'P.O./S.O. Number'}:</td>
                   <td>{poNumber}</td>
                 </tr>
               )}
               <tr>
-                <td>{kind === 'invoice' ? 'Invoice' : 'Estimate'} Date:</td>
+                <td>Date:</td>
                 <td>{fmtDate(date)}</td>
               </tr>
               <tr>
@@ -122,11 +137,11 @@ export function DocPreview({
       </div>
       <table className="items">
         <thead>
-          <tr style={{ background: accent }}>
-            <th>{colLabel(columns, 'items')}</th>
-            {!columns?.hideQuantity && <th style={{ textAlign: 'right' }}>{colLabel(columns, 'quantity')}</th>}
-            {!columns?.hidePrice && <th style={{ textAlign: 'right' }}>{colLabel(columns, 'price')}</th>}
-            {!columns?.hideAmount && <th style={{ textAlign: 'right' }}>{colLabel(columns, 'amount')}</th>}
+          <tr style={t.layout === 'contemporary' || t.layout === 'bold' ? { background: accent } : undefined}>
+            <th>{colLabel(cols, 'items')}</th>
+            {!cols?.hideQuantity && <th style={{ textAlign: 'right' }}>{colLabel(cols, 'quantity')}</th>}
+            {!cols?.hidePrice && <th style={{ textAlign: 'right' }}>{colLabel(cols, 'price')}</th>}
+            {!cols?.hideAmount && <th style={{ textAlign: 'right' }}>{colLabel(cols, 'amount')}</th>}
           </tr>
         </thead>
         <tbody>
@@ -136,11 +151,11 @@ export function DocPreview({
               <tr key={li.id}>
                 <td>
                   <div className="strong">{p?.name || li.description || 'Item'}</div>
-                  {p && s.showItemDescription && li.description && <div className="muted small">{li.description}</div>}
+                  {p && show('itemDescriptions') && s.showItemDescription !== false && li.description && <div className="muted small">{li.description}</div>}
                 </td>
-                {!columns?.hideQuantity && <td style={{ textAlign: 'right' }}>{li.qty}</td>}
-                {!columns?.hidePrice && <td style={{ textAlign: 'right' }}>{money(li.price)}</td>}
-                {!columns?.hideAmount && <td style={{ textAlign: 'right' }}>{money(lineAmount(li))}</td>}
+                {!cols?.hideQuantity && <td style={{ textAlign: 'right' }}>{li.qty}</td>}
+                {!cols?.hidePrice && <td style={{ textAlign: 'right' }}>{money(li.price)}</td>}
+                {!cols?.hideAmount && <td style={{ textAlign: 'right' }}>{money(lineAmount(li))}</td>}
               </tr>
             );
           })}
@@ -155,7 +170,7 @@ export function DocPreview({
           {deposit.kind === 'percent' && <span className="muted"> ({deposit.value}%)</span>}
         </div>
       )}
-      {kind === 'invoice' && !paid && (() => {
+      {kind === 'invoice' && !paid && show('paymentBox') && (() => {
         const due = calcTotals(items, d.taxes, discount).total - sumPayments(payments || []);
         const link = onlinePayments === false ? undefined : invoicePayLink(s, due, number);
         if (!link && !s.paymentInstructions) return null;
@@ -176,13 +191,19 @@ export function DocPreview({
           </div>
         );
       })()}
-      {notes && (
+      {notes && show('notes') && (
         <div className="mt">
           <div className="strong small">Notes / Terms</div>
           <div style={{ whiteSpace: 'pre-wrap' }}>{notes}</div>
         </div>
       )}
-      {footer && <div className="doc-foot">{footer}</div>}
+      {show('signature') && (
+        <div className="doc-sign">
+          <div className="doc-sign-line" />
+          <div className="small muted">{t.signatureLabel || (kind === 'estimate' ? 'Accepted by (signature and date)' : 'Signature')}</div>
+        </div>
+      )}
+      {footer && show('footer') && <div className="doc-foot">{footer}</div>}
     </div>
   );
 }

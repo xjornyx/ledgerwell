@@ -5,9 +5,20 @@ import type { BizData, BusinessSettings, CollectionKey, ItemOf } from './types';
 import { demoBusiness, emptyBusiness, normalizeBusiness } from './seed';
 import { addDays, nextOccurrence, today, uid } from './utils';
 
+let persistLocally = true;
+/**
+ * Turned off while signed in to the cloud: company data then lives on the server,
+ * and is not written to this device's storage.
+ */
+export function setLocalPersistence(on: boolean) {
+  persistLocally = on;
+}
+
 const idbStorage: StateStorage = {
   getItem: async (name) => (await idbGet(name)) ?? null,
-  setItem: async (name, value) => idbSet(name, value),
+  setItem: async (name, value) => {
+    if (persistLocally) await idbSet(name, value);
+  },
   removeItem: async (name) => idbDel(name),
 };
 

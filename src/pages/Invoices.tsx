@@ -13,6 +13,8 @@ import { invoicePayLink } from '../lib/payments';
 import { AttachmentList, AttachmentsField, Collapsible, EditColumnsModal, SplitButton } from '../components/DocExtras';
 import { openEmail, renderTemplate } from '../lib/templates';
 import { remindersDue } from '../lib/reminders';
+import { switchTemplate, templateDefaults } from '../lib/docTemplates';
+import { TemplatePicker } from './DocTemplates';
 
 type Tab = 'unpaid' | 'draft' | 'all';
 
@@ -376,10 +378,7 @@ export function InvoiceEditor() {
       date: t,
       dueDate: addDays(t, d.settings.defaultTermsDays),
       items: [newLine(d, 'sell')],
-      notes: d.settings.invoiceNotes,
-      footer: d.settings.invoiceFooter,
-      title: d.settings.invoiceTitle,
-      summary: d.settings.invoiceSubheading || undefined,
+      ...templateDefaults(d, 'invoice'),
       status: 'draft',
       payments: [],
       createdAt: t,
@@ -448,6 +447,7 @@ export function InvoiceEditor() {
           payments={inv.payments}
           columns={inv.columns}
           onlinePayments={inv.onlinePayments}
+          templateId={inv.templateId}
         />
       ) : (
         <div className="stack">
@@ -526,7 +526,8 @@ export function InvoiceEditor() {
               </Field>
             </div>
             <div className="hr" />
-            <div>
+            <div className="row wrap" style={{ gap: 10, alignItems: 'end' }}>
+              <TemplatePicker d={d} kind="invoice" value={inv.templateId} onChange={(id) => setInv((x) => switchTemplate(d, 'invoice', x, id))} />
               <button className="btn sm" onClick={() => setEditCols(true)}>
                 ✎ Edit columns
               </button>
@@ -792,6 +793,8 @@ export function InvoiceView() {
         paid={info.status === 'Paid'}
         columns={inv.columns}
         onlinePayments={inv.onlinePayments}
+
+        templateId={inv.templateId}
       />
       {inv.attachments?.length ? (
         <div className="card card-pad mt no-print">

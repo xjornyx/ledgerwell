@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { Attachment, DocColumns } from '../lib/types';
-import { readFileAsDataURL, today, uid } from '../lib/utils';
+import { readFileAsDataURL, safeUrl, today, uid } from '../lib/utils';
 import { Field, Modal, toast } from './ui';
 
 /** Attachments are kept inside the app's on-device storage, so each file is capped. */
@@ -14,9 +14,9 @@ export function AttachmentList({ files, onRemove }: { files?: Attachment[]; onRe
     <div className="row wrap" style={{ gap: 8 }}>
       {files.map((f) => (
         <div key={f.id} className="attach">
-          {f.type.startsWith('image/') ? <img src={f.dataUrl} alt="" /> : <span className="attach-ico">📄</span>}
+          {f.type.startsWith('image/') && safeUrl(f.dataUrl) ? <img src={safeUrl(f.dataUrl)} alt="" /> : <span className="attach-ico">📄</span>}
           <div style={{ minWidth: 0 }}>
-            <a href={f.dataUrl} download={f.name} className="small strong attach-name" title={f.name}>
+            <a href={safeUrl(f.dataUrl)} download={f.name} className="small strong attach-name" title={f.name}>
               {f.name}
             </a>
             <div className="muted small">{fmtSize(f.size)}</div>

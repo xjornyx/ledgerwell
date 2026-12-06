@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
 import { setCurrency } from '../lib/utils';
 import { Menu, ToastHost } from './ui';
+import { canEdit, cloudEnabled, ROLE_LABEL, signOut, useCloud } from '../lib/cloud';
 
 type NavItem = { to: string; label: string; icon?: string };
 type NavGroup = { label: string; icon: string; base: string; items: NavItem[] };
@@ -80,6 +81,9 @@ export default function Layout() {
   const runRecurring = useStore((s) => s.runRecurring);
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const sync = useCloud((c) => c.status);
+  const syncMsg = useCloud((c) => c.message);
+  const role = useCloud((c) => c.roles[biz.id]);
 
   setCurrency(biz.settings.currency);
 
@@ -123,6 +127,12 @@ export default function Layout() {
           <option value="__manage">+ Manage businesses…</option>
         </select>
       </div>
+      {cloudEnabled && (
+        <div className={`sync-pill ${['offline', 'conflict', 'error'].includes(sync) ? 'bad' : ''}`} role="status" title={syncMsg}>
+          {{ idle: '☁ Synced', saved: '☁ All changes saved', saving: '☁ Saving…', offline: '⚠ Offline – will retry', conflict: '⚠ Changed elsewhere', error: '⚠ Not saved' }[sync]}
+          {role && role !== 'owner' && <span>· {ROLE_LABEL[role]}</span>}
+        </div>
+      )}
       <div className="create-new">
         <Menu
           label="＋ Create new"
@@ -169,6 +179,13 @@ export default function Layout() {
           );
         })}
       </nav>
+      {cloudEnabled && (
+        <div style={{ padding: '10px 18px calc(16px + env(safe-area-inset-bottom))' }}>
+          <button className="btn sm ghost" style={{ color: '#cfd8e0' }} onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </div>
+      )}
     </aside>
   );
 
@@ -185,6 +202,17 @@ export default function Layout() {
           <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{biz.settings.name}</strong>
         </header>
         <main className="content">
+          {cloudEnabled && (sync === 'conflict' || sync === 'error') && (
+            <div className="banner warn" role="alert">
+              <span>{syncMsg}</span>
+              {sync === 'conflict' && (
+                <button className="btn sm" onClick={() => window.location.reload()}>
+                  Reload latest
+                </button>
+              )}
+            </div>
+          )}
+          {cloudEnabled && role && !canEdit(role) && <div className="banner info">You have view-only access to this business. Changes you make here are not saved.</div>}
           <Outlet />
         </main>
       </div>

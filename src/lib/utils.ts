@@ -224,3 +224,24 @@ export function readFileAsDataURL(f: File): Promise<string> {
     r.readAsDataURL(f);
   });
 }
+
+/**
+ * Returns the URL only if it is safe to put in a link or download: web pages (http/https),
+ * email and phone links, and embedded images / PDFs / plain files. Anything else
+ * (javascript:, data:text/html, vbscript:, …) returns undefined, so text a user or a
+ * team member typed can never run code when someone clicks it.
+ */
+export function safeUrl(url: string | undefined | null): string | undefined {
+  if (!url) return undefined;
+  const u = url.trim();
+  if (/^https?:\/\//i.test(u)) {
+    try {
+      return new URL(u).href;
+    } catch {
+      return undefined;
+    }
+  }
+  if (/^(mailto|tel):/i.test(u)) return u;
+  if (/^data:(image\/(png|jpe?g|gif|webp|heic|heif)|application\/pdf|text\/plain|text\/csv|application\/octet-stream|application\/vnd\.[\w.+-]+|application\/msword)[;,]/i.test(u)) return u;
+  return undefined;
+}

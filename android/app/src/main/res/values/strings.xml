@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Ledgerwell</string>
+    <string name="title_activity_main">Ledgerwell</string>
+    <string name="package_name">app.ledgerwell.books</string>
+    <string name="custom_url_scheme">app.ledgerwell.books</string>
+</resources>

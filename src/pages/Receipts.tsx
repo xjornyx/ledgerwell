@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useBiz, useStore } from '../lib/store';
 import type { Receipt } from '../lib/types';
-import { fmtDate, money, readFileAsDataURL, round2, today, uid } from '../lib/utils';
+import { fmtDate, money, readFileAsDataURL, round2, safeUrl, today, uid } from '../lib/utils';
 import { AccountSelect, Badge, Empty, Field, Menu, Modal, PageHeader, PaymentAccountSelect, Tabs, confirmAction, toast } from '../components/ui';
 
 /** Downscale camera photos so they fit comfortably in local storage. */
@@ -235,7 +235,7 @@ function ReceiptForm({ initial, onClose, onDelete }: { initial: Receipt; onClose
             r.imageDataUrl.startsWith('data:image') ? (
               <img src={r.imageDataUrl} alt="Receipt" style={{ width: '100%', borderRadius: 8, border: '1px solid var(--line)' }} />
             ) : (
-              <a href={r.imageDataUrl} download="receipt.pdf">
+              <a href={safeUrl(r.imageDataUrl)} download="receipt.pdf">
                 Download attached file
               </a>
             )

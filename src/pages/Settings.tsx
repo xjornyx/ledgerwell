@@ -7,8 +7,11 @@ import { emptyBusiness } from '../lib/seed';
 import { download, fmtDate, money, readFileAsDataURL, today, uid } from '../lib/utils';
 import { AddressFields, Badge, Field, Menu, Modal, PageHeader, confirmAction, toast } from '../components/ui';
 import { DocPreview } from '../components/DocPreview';
+import { cloudEnabled } from '../lib/cloud';
+import { AccountSecurity, Team } from './Account';
+import { DocTemplates } from './DocTemplates';
 
-type Tab = 'business' | 'taxes' | 'invoices' | 'templates' | 'preferences' | 'data' | 'businesses';
+type Tab = 'business' | 'taxes' | 'invoices' | 'doc-templates' | 'templates' | 'preferences' | 'data' | 'businesses' | 'account' | 'team';
 
 const CURRENCIES = ['USD', 'CAD', 'EUR', 'GBP', 'AUD', 'NZD', 'MXN', 'BRL', 'COP', 'CLP', 'ARS', 'PEN', 'INR', 'JPY', 'CNY', 'ZAR', 'NGN', 'KES', 'CHF', 'SEK'];
 
@@ -18,6 +21,7 @@ const SECTIONS: { title: string; items: { tab?: Tab; to?: string; label: string 
     title: 'Sales & Payments',
     items: [
       { tab: 'invoices', label: 'Invoices and estimates' },
+      { tab: 'doc-templates', label: 'Invoice & quote templates' },
       { tab: 'templates', label: 'Message templates' },
       { to: '/sales/payments-setup', label: 'Payments' },
     ],
@@ -26,6 +30,7 @@ const SECTIONS: { title: string; items: { tab?: Tab; to?: string; label: string 
   { title: 'Payroll', items: [{ to: '/payroll/setup', label: 'Payroll setup' }] },
   { title: 'Other', items: [{ tab: 'data', label: 'Data export & backup' }] },
 ];
+if (cloudEnabled) SECTIONS.unshift({ title: 'Account', items: [{ tab: 'account', label: 'Login & security' }, { tab: 'team', label: 'Team & access' }] });
 
 export function Settings() {
   const [sp, setSp] = useSearchParams();
@@ -53,10 +58,13 @@ export function Settings() {
           {tab === 'business' && <BusinessProfile />}
           {tab === 'taxes' && <Taxes />}
           {tab === 'invoices' && <InvoiceCustomization />}
+          {tab === 'doc-templates' && <DocTemplates />}
           {tab === 'templates' && <MessageTemplates />}
           {tab === 'preferences' && <Preferences />}
           {tab === 'businesses' && <Businesses />}
           {tab === 'data' && <DataTab />}
+          {cloudEnabled && tab === 'account' && <AccountSecurity />}
+          {cloudEnabled && tab === 'team' && <Team />}
         </div>
       </div>
     </div>

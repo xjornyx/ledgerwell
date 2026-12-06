@@ -134,7 +134,7 @@ export function defaultSettings(name = 'My Business'): BusinessSettings {
 
 export function emptyBusiness(name = 'My Business'): BizData {
   return {
-    id: uid(),
+    id: crypto.randomUUID(),
     settings: defaultSettings(name),
     accounts: defaultAccounts(),
     taxes: [],

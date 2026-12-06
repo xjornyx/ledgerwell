@@ -139,6 +139,8 @@ export type InvoiceStatus = 'draft' | 'unsent' | 'sent' | 'void';
 export interface Invoice {
   id: string;
   number: string;
+  /** Document template (Settings → Invoice & quote templates); empty = the business default. */
+  templateId?: string;
   customerId: string;
   date: string;
   dueDate: string;
@@ -169,6 +171,8 @@ export type EstimateStatus = 'draft' | 'saved' | 'sent' | 'accepted' | 'declined
 export interface Estimate {
   id: string;
   number: string;
+  /** Document template (Settings → Invoice & quote templates); empty = the business default. */
+  templateId?: string;
   customerId: string;
   date: string;
   expiryDate: string;
@@ -335,6 +339,46 @@ export interface Reconciliation {
   completedAt?: string;
 }
 
+/** What a document template shows; every switch defaults to on. */
+export interface DocTemplateShow {
+  businessAddress?: boolean;
+  businessContact?: boolean;
+  customerAddress?: boolean;
+  customerContact?: boolean;
+  reference?: boolean;
+  itemDescriptions?: boolean;
+  taxNumbers?: boolean;
+  paymentBox?: boolean;
+  notes?: boolean;
+  footer?: boolean;
+  signature?: boolean;
+}
+
+export type DocLayout = 'contemporary' | 'classic' | 'modern' | 'minimal' | 'bold';
+export type DocFont = 'sans' | 'serif' | 'mono' | 'rounded';
+
+/** A reusable look for invoices and/or estimates (quotes), designed in Settings. */
+export interface DocTemplate {
+  id: string;
+  name: string;
+  usedFor: 'invoice' | 'estimate' | 'both';
+  layout: DocLayout;
+  accentColor: string;
+  font: DocFont;
+  logoPosition: 'left' | 'center' | 'right';
+  logoSize: 'sm' | 'md' | 'lg';
+  /** Replaces "Invoice" / "Estimate" as the document heading, e.g. "Quote" or "Tax invoice". */
+  title?: string;
+  subheading?: string;
+  show: DocTemplateShow;
+  columns?: DocColumns;
+  /** Default notes / terms and footer for new documents that use this template. */
+  notes?: string;
+  footer?: string;
+  /** Text under a signature line, e.g. "Accepted by (name, date)". */
+  signatureLabel?: string;
+}
+
 export interface BusinessSettings {
   name: string;
   type: string;
@@ -376,6 +420,9 @@ export interface BusinessSettings {
   reminderBefore?: number[];
   templates?: Partial<Record<TemplateKey, { subject: string; body: string }>>;
   payroll?: PayrollSetup;
+  docTemplates?: DocTemplate[];
+  defaultInvoiceTemplateId?: string;
+  defaultEstimateTemplateId?: string;
 }
 
 export interface Tag {

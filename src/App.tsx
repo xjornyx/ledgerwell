@@ -20,11 +20,13 @@ import { Empty } from './components/ui';
 import { Tags } from './pages/Tags';
 import { Banking } from './pages/Banking';
 import { Checkouts, PaymentsSetup } from './pages/Payments';
+import { AuthGate } from './pages/Auth';
 
 export default function App() {
   const hydrated = useStore((s) => s.hydrated);
   if (!hydrated) return <div className="empty">Loading your books…</div>;
   return (
+    <AuthGate>
     <HashRouter>
       <Routes>
         <Route element={<Layout />}>
@@ -72,5 +74,6 @@ export default function App() {
         </Route>
       </Routes>
     </HashRouter>
+    </AuthGate>
   );
 }

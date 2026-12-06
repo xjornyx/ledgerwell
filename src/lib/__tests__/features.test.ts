@@ -68,7 +68,7 @@ describe('payment links', () => {
     expect(fillPaymentLink('https://pay.example/x?a={amount}&ref={invoice}', 12.5, 'INV 7')).toBe('https://pay.example/x?a=12.50&ref=INV%207');
     const s = emptyBusiness().settings;
     expect(invoicePayLink({ ...s, paymentLink: 'https://p.example', paymentsEnabled: false }, 10, '1')).toBeUndefined();
-    expect(invoicePayLink({ ...s, paymentLink: 'https://p.example', paymentsEnabled: true }, 10, '1')).toBe('https://p.example');
+    expect(invoicePayLink({ ...s, paymentLink: 'https://p.example', paymentsEnabled: true }, 10, '1')).toBe('https://p.example/');
   });
 });
 

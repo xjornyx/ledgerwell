@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
-import type { Estimate, EstimateStatus } from '../lib/types';
+import type { BizData, Estimate, EstimateStatus } from '../lib/types';
 import { addDays, calcTotals, daysBetween, fmtDate, formatAddress, money, today, uid } from '../lib/utils';
 import { Badge, Empty, Field, Menu, PageHeader, SearchInput, Tabs, confirmAction, statusTone, toast } from '../components/ui';
 import { LineItemsEditor, newLine } from '../components/LineItems';
 import { DocPreview, depositAmount } from '../components/DocPreview';
 import { AttachmentList, AttachmentsField, Collapsible, EditColumnsModal, SplitButton } from '../components/DocExtras';
 import { openEmail, renderTemplate } from '../lib/templates';
+import { switchTemplate, templateDefaults } from '../lib/docTemplates';
+import { TemplatePicker } from './DocTemplates';
 import { ContactForm } from './Contacts';
 
 const LABEL: Record<EstimateStatus, string> = {
@@ -119,10 +121,7 @@ export function EstimateEditor() {
       date: t,
       expiryDate: addDays(t, s.defaultEstimateDays),
       items: [newLine(d, 'sell')],
-      title: s.estimateTitle,
-      summary: s.estimateSubheading || undefined,
-      notes: s.estimateNotes || '',
-      footer: s.estimateFooter || undefined,
+      ...templateDefaults(d, 'estimate'),
       status: 'draft',
       createdAt: t,
     };
@@ -184,6 +183,7 @@ export function EstimateEditor() {
           footer={est.footer}
           columns={est.columns}
           deposit={est.deposit}
+          templateId={est.templateId}
         />
       ) : (
         <div className="stack">
@@ -229,7 +229,8 @@ export function EstimateEditor() {
               </Field>
             </div>
             <div className="hr" />
-            <div>
+            <div className="row wrap" style={{ gap: 10, alignItems: 'end' }}>
+              <TemplatePicker d={d} kind="estimate" value={est.templateId} onChange={(id) => setEst((x) => switchTemplate(d, 'estimate', x, id))} />
               <button className="btn sm" onClick={() => setEditCols(true)}>
                 ✎ Edit columns
               </button>
@@ -292,6 +293,11 @@ export function EstimateView() {
   const nav = useNavigate();
   const { upsert, remove, mutate } = useStore();
   const est = d.estimates.find((x) => x.id === id);
+  /** An invoice made from this estimate keeps its template when that template is for both kinds. */
+  const invTpl = (dd: BizData) => {
+    const t = dd.settings.docTemplates?.find((x) => x.id === est?.templateId);
+    return t?.usedFor === 'both' ? t.id : undefined;
+  };
   const sendRef = useRef<() => void>(undefined);
   const wantSend = !!sp.get('send');
   useEffect(() => {
@@ -317,12 +323,13 @@ export function EstimateView() {
         date: t,
         dueDate: addDays(t, dd.settings.defaultTermsDays),
         poNumber: est.poNumber,
-        title: dd.settings.invoiceTitle,
+        title: templateDefaults(dd, 'invoice', invTpl(dd)).title,
+        templateId: invTpl(dd),
         summary: est.summary,
         items: est.items.map((li) => ({ ...li, id: uid() })),
         discount: est.discount,
-        notes: est.keepNotes ? est.notes : dd.settings.invoiceNotes,
-        footer: dd.settings.invoiceFooter || est.footer,
+        notes: est.keepNotes ? est.notes : templateDefaults(dd, 'invoice', invTpl(dd)).notes,
+        footer: templateDefaults(dd, 'invoice', invTpl(dd)).footer || est.footer,
         columns: est.columns,
         attachments: est.attachments,
         status: 'draft',
@@ -356,11 +363,10 @@ export function EstimateView() {
         date: t,
         dueDate: t,
         poNumber: est.poNumber,
-        title: dd.settings.invoiceTitle,
+        ...templateDefaults(dd, 'invoice', invTpl(dd)),
+        templateId: invTpl(dd),
         summary: `Deposit for estimate ${est.number}`,
         items: [{ id: uid(), description: `Deposit for estimate ${est.number}${est.summary ? ` – ${est.summary}` : ''}`, qty: 1, price: deposit, accountId: est.items[0]?.accountId || 'acc_sales', taxIds: [] }],
-        notes: dd.settings.invoiceNotes,
-        footer: dd.settings.invoiceFooter,
         status: 'draft',
         payments: [],
         estimateId: est.id,
@@ -455,6 +461,7 @@ export function EstimateView() {
         columns={est.columns}
         deposit={est.deposit}
         refLabel="Customer ref"
+        templateId={est.templateId}
       />
       {est.attachments?.length ? (
         <div className="card card-pad mt no-print">

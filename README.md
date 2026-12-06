@@ -3,8 +3,15 @@
 Small-business accounting that runs on your PC and your phone: invoicing, estimates, bills, receipts, bookkeeping, payroll and financial reports.
 It is an original app with its own name and design. It covers the same everyday jobs as popular small-business accounting tools.
 
-All data is stored **on the device** (in the browser's IndexedDB storage). Nothing is sent to a server.
-Use **Settings → Backup & data** to download a backup file and to move your books between devices.
+By default, all data is stored **on the device** (in the browser's IndexedDB storage) and nothing is sent to a server.
+Use **Settings → Data export & backup** to download a backup file and to move your books between devices.
+
+
+## Accounts, teams and security
+
+Ledgerwell can run with **accounts in the cloud** (free Supabase project): logins with email verification, password reset, two-step verification, teams with roles, and an audit log. Each company's data is isolated in the database. See **[GO-LIVE.md](GO-LIVE.md)** to switch it on and **[SECURITY.md](SECURITY.md)** for how it is protected and tested.
+
+Without that setup, everything stays on each device, as before.
 
 ## Features
 
