@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { LogoMark } from './Logo';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useBiz, useStore } from '../lib/store';
 import { setCurrency } from '../lib/utils';
@@ -104,7 +105,7 @@ export default function Layout() {
   const sidebar = (
     <aside className={`sidebar ${open ? 'open' : ''}`} aria-label="Main navigation">
       <div className="brand">
-        <div className="brand-mark">L</div>
+        <LogoMark />
         Ledgerwell
       </div>
       <div className="biz-switch">
@@ -198,7 +199,7 @@ export default function Layout() {
           <button className="btn ghost icon" style={{ color: '#fff' }} onClick={() => setOpen(true)} aria-label="Open menu">
             ☰
           </button>
-          <div className="brand-mark">L</div>
+          <LogoMark size={28} />
           <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{biz.settings.name}</strong>
         </header>
         <main className="content">

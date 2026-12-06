@@ -4,6 +4,7 @@ import '@fontsource/dm-mono/400.css';
 import '@fontsource/dm-mono/500.css';
 import './landing.css';
 import { ToastHost } from '../components/ui';
+import { LogoMark } from '../components/Logo';
 
 /* Page plan (software, fintech palette dealt by the taste skill):
    palette charcoal-room-sage: a near-black ground lets the light product UI carry the page,
@@ -77,6 +78,7 @@ export function Landing({ onSignUp, onLogIn }: { onSignUp: () => void; onLogIn: 
       <header className="lp-nav">
         <div className="lp-wrap lp-nav-in">
           <a className="lp-mark" href="#/" aria-label="Ledgerwell home">
+            <LogoMark size={28} tone="sage" />
             Ledgerwell
           </a>
           <nav className="lp-links" aria-label="Page sections">
@@ -233,7 +235,10 @@ export function Landing({ onSignUp, onLogIn }: { onSignUp: () => void; onLogIn: 
       <footer className="lp-foot">
         <div className="lp-wrap lp-foot-in">
           <div>
-            <span className="lp-mark">Ledgerwell</span>
+            <span className="lp-mark">
+              <LogoMark size={26} tone="sage" />
+              Ledgerwell
+            </span>
             <p>Accounting for small businesses.</p>
           </div>
           <nav aria-label="Product">
@@ -326,7 +331,10 @@ function ProductFrame() {
     <div className="lp-frame" aria-label="Ledgerwell showing an invoice being paid and posted to the books" role="img">
       <div className="lp-app">
         <aside className="lp-app-side">
-          <span className="lp-app-brand">Ledgerwell</span>
+          <span className="lp-app-brand">
+            <LogoMark size={20} />
+            Ledgerwell
+          </span>
           {['Dashboard', 'Invoices', 'Quotes', 'Customers', 'Bookkeeping', 'Reports', 'Payroll'].map((n) => (
             <span key={n} className={n === 'Invoices' ? 'on' : undefined}>
               {n}

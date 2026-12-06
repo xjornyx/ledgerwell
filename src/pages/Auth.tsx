@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { LogoMark } from '../components/Logo';
 import type { Session } from '@supabase/supabase-js';
 import { cloudEnabled, deviceBusinesses, importLocal, loadFromCloud, signOut, supabase, useCloud } from '../lib/cloud';
 import { useStore } from '../lib/store';
@@ -15,7 +16,7 @@ function Shell({ title, sub, children }: { title: string; sub?: ReactNode; child
     <div className="auth-wrap">
       <div className="auth-card card card-pad">
         <a className="auth-brand" href="#/" aria-label="Ledgerwell home">
-          <div className="brand-mark">L</div>
+          <LogoMark />
           <strong>Ledgerwell</strong>
         </a>
         <h1>{title}</h1>
