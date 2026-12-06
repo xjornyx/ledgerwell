@@ -1,4 +1,4 @@
-import { HashRouter, Route, Routes } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
 import { useStore } from './lib/store';
 import Dashboard from './pages/Dashboard';
@@ -70,6 +70,11 @@ export default function App() {
           <Route path="reports" element={<ReportsIndex />} />
           <Route path="reports/:key" element={<ReportView />} />
           <Route path="settings" element={<Settings />} />
+          {/* Public addresses (landing page links) lead to the dashboard once signed in. */}
+          <Route path="login" element={<Navigate to="/" replace />} />
+          <Route path="signin" element={<Navigate to="/" replace />} />
+          <Route path="signup" element={<Navigate to="/" replace />} />
+          <Route path="register" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Empty title="Page not found" />} />
         </Route>
       </Routes>

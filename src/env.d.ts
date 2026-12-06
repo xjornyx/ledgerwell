@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+/// <reference types="vite-plugin-pwa/client" />
 
 interface ImportMetaEnv {
   /** Your Supabase project address, e.g. https://abcd.supabase.co. Leave empty to keep data on the device only. */

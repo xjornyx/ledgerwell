@@ -4,6 +4,7 @@ import { cloudEnabled, deviceBusinesses, importLocal, loadFromCloud, signOut, su
 import { useStore } from '../lib/store';
 import { ToastHost } from '../components/ui';
 import { passwordProblems } from '../lib/passwords';
+import { Landing } from './Landing';
 
 type Mode = 'signin' | 'signup' | 'forgot' | 'reset' | 'mfa' | 'check-email';
 
@@ -13,14 +14,17 @@ function Shell({ title, sub, children }: { title: string; sub?: ReactNode; child
   return (
     <div className="auth-wrap">
       <div className="auth-card card card-pad">
-        <div className="auth-brand">
+        <a className="auth-brand" href="#/" aria-label="Ledgerwell home">
           <div className="brand-mark">L</div>
           <strong>Ledgerwell</strong>
-        </div>
+        </a>
         <h1>{title}</h1>
         {sub && <p className="muted">{sub}</p>}
         {children}
       </div>
+      <a className="auth-home" href="#/">
+        ← Back to home
+      </a>
       <ToastHost />
     </div>
   );
@@ -170,7 +174,7 @@ function AuthForms({ initial = 'signin' as Mode, onSignedIn }: { initial?: Mode;
           <button className="btn primary" disabled={busy}>Create account</button>
           <p className="small muted center">
             Already have an account?{' '}
-            <button type="button" className="link" onClick={() => setMode('signin')}>Sign in</button>
+            <a className="link" href="#/login">Sign in</a>
           </p>
         </form>
       </Shell>
@@ -197,7 +201,7 @@ function AuthForms({ initial = 'signin' as Mode, onSignedIn }: { initial?: Mode;
         <button className="btn primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <button type="button" className="link small" onClick={() => setMode('forgot')}>Forgot password?</button>
-          <button type="button" className="link small" onClick={() => setMode('signup')}>Create an account</button>
+          <a className="link small" href="#/signup">Create an account</a>
         </div>
       </form>
     </Shell>
@@ -258,7 +262,23 @@ function Onboarding({ onDone }: { onDone: () => void }) {
 }
 
 /** Shows the login screens until the user is signed in (with 2-step verification when enrolled) and their books are loaded. */
+/** Which public screen the address asks for: #/signup, #/login, or the landing page. */
+function usePublicScreen() {
+  const read = () => (/^#\/(signup|register)/.test(window.location.hash) ? 'signup' : /^#\/(login|signin)/.test(window.location.hash) ? 'signin' : 'landing');
+  const [screen, setScreen] = useState<'landing' | 'signup' | 'signin'>(read);
+  useEffect(() => {
+    const on = () => {
+      setScreen(read());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  return screen;
+}
+
 export function AuthGate({ children }: { children: ReactNode }) {
+  const screen = usePublicScreen();
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [recovery, setRecovery] = useState(false);
   const [needsMfa, setNeedsMfa] = useState(false);
@@ -308,7 +328,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!cloudEnabled) return <>{children}</>;
   if (session === undefined) return <div className="empty">Loading…</div>;
   if (recovery) return <AuthForms initial="reset" />;
-  if (!session) return <AuthForms onSignedIn={() => undefined} />;
+  if (!session) {
+    if (screen === 'landing') return <Landing onSignUp={() => (window.location.hash = '#/signup')} onLogIn={() => (window.location.hash = '#/login')} />;
+    return <AuthForms key={screen} initial={screen} onSignedIn={() => (window.location.hash = '#/')} />;
+  }
   if (needsMfa) return <AuthForms initial="mfa" onSignedIn={() => setSession({ ...session })} />;
   if (phase === 'error')
     return (

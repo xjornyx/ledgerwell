@@ -48,6 +48,8 @@ export default defineConfig(({ mode }) => {
     csp(env.VITE_SUPABASE_URL),
     VitePWA({
       registerType: 'autoUpdate',
+      // Registered from src/main.tsx, which also reloads the page when a new version is published.
+      injectRegister: false,
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'Ledgerwell – Small Business Accounting',
