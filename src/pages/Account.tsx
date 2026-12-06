@@ -4,7 +4,7 @@ import { ROLE_LABEL, signOut, supabase, useCloud, type Role } from '../lib/cloud
 import { useBiz } from '../lib/store';
 import { fmtDate } from '../lib/utils';
 import { Badge, confirmAction, toast } from '../components/ui';
-import { passwordProblems } from './Auth';
+import { passwordProblems } from '../lib/passwords';
 
 export function AccountSecurity() {
   const sb = supabase!;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fillPaymentLink } from '../payments';
 import { safeUrl } from '../utils';
-import { passwordProblems } from '../../pages/Auth';
+import { passwordProblems } from '../passwords';
 
 describe('links typed by users or team members cannot run code', () => {
   it.each([
