@@ -1,6 +1,8 @@
 # Going live for your company's pilot
 
-Until these steps are done, the website keeps working as before: each person's books stay on their own device, with no accounts. All of this is free.
+**Status:** steps 1–4 are done. The project is `qmjxhubahfephnggaqwt` (US West). Its database tables, access rules and login settings are set up, and every build connects to it through `.env.production`. What's left is step 5 (adding your staff) and the pilot checklist.
+
+To set up another project from scratch, follow every step. All of it is free.
 
 ## 1. Create the Supabase project (5 minutes)
 
@@ -27,12 +29,9 @@ In **Authentication**:
 
 ## 4. Connect the app (2 minutes)
 
-1. In Supabase, open **Project Settings → API** (or **Connect**). Copy the **Project URL**, and the **anon public** key (it may be called the *publishable* key).
+1. In Supabase, open **Project Settings → API** (or **Connect**). Copy the **Project URL**, and the **publishable** key (older projects call it the *anon public* key).
    Do **not** copy the `service_role` / secret key anywhere.
-2. In GitHub, open this repository → **Settings → Secrets and variables → Actions → Variables** tab → **New repository variable**:
-   - `SUPABASE_URL` = the Project URL
-   - `SUPABASE_ANON_KEY` = the anon public key
-3. Open the **Actions** tab → **Deploy web app to GitHub Pages** → **Run workflow**.
+2. Put both in `.env.production` in this repository (`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`), then commit and push. The website, iPhone and Android builds pick them up automatically.
 
 Open <https://xjornyx.github.io/ledgerwell/>. You should now see **Sign in / Create an account**.
 

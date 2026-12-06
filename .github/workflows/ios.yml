@@ -12,11 +12,6 @@ on:
 jobs:
   ios:
     runs-on: macos-latest
-    # Set these under Settings → Secrets and variables → Actions → Variables.
-    # Empty = the app keeps data on each device only (no accounts).
-    env:
-      VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-      VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
