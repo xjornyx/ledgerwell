@@ -1,0 +1,7 @@
+# Secret scanning rules: gitleaks' defaults, plus one exception.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Supabase publishable keys are public by design (they ship inside the app). Secret keys (sb_secret_…) are still caught."
+regexes = ['''^sb_publishable_[A-Za-z0-9_-]+$''']
