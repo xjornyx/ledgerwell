@@ -26,3 +26,4 @@ dist-ssr
 # local test output
 undefined/
 shots/
+.taste-skill/
